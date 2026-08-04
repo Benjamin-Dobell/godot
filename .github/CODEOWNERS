@@ -523,3 +523,7 @@
 
 /thirdparty/                                  @godotengine/buildsystem
 /thirdparty/jolt_physics/                     @godotengine/buildsystem @godotengine/jolt-physics
+
+# Breaka fork additions
+
+/breaka-v8-builder/                           @Benjamin-Dobell
