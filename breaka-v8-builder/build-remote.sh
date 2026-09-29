@@ -17,6 +17,7 @@ template_version=""
 output_dir=""
 build_source_dir=""
 keep_pod=false
+print_manifest=false
 
 usage() {
   cat <<'USAGE'
@@ -44,6 +45,9 @@ Options:
   --memory <GiB>            Memory limit for the pod, in GiB (default: 8).
   --template-version <v>    Output template version directory (default: from the source's version.py).
   --keep-pod                Do not delete the pod when finished (for debugging).
+  --print-manifest          Print the build pod's manifest for --namespace and exit; nothing is created.
+                            (Server-side dry-run it against the cluster's admission policies with
+                            `kubectl apply --dry-run=server -f -` in an existing namespace.)
   -h, --help                Show this help.
 
 Example:
@@ -74,13 +78,14 @@ while [ "$#" -gt 0 ]; do
     --memory) [ "$#" -ge 2 ] || fail "--memory requires a value"; memory_gib="$2"; shift 2 ;;
     --template-version) [ "$#" -ge 2 ] || fail "--template-version requires a value"; template_version="$2"; shift 2 ;;
     --keep-pod) keep_pod=true; shift ;;
+    --print-manifest) print_manifest=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown option: $1" ;;
   esac
 done
 
 [ -n "${build_source_dir}" ] || fail "--source is required"
-[ -n "${output_dir}" ] || fail "--out is required"
+[ -n "${output_dir}" ] || [ "${print_manifest}" = true ] || fail "--out is required"
 case "${build_kind}" in template|editor) ;; *) fail "--kind must be template or editor" ;; esac
 for number in "${scons_jobs}" "${cpu_limit}" "${memory_gib}"; do
   case "${number}" in ''|*[!0-9]*) fail "--jobs, --cpu and --memory must be whole numbers" ;; esac
@@ -97,69 +102,11 @@ if [ -z "${template_version}" ]; then
   template_version="$(default_template_version)"
 fi
 
-if [ -e "${output_dir}" ]; then
-  [ -d "${output_dir}" ] || fail "--out exists but is not a directory: ${output_dir}"
-  [ -z "$(find "${output_dir}" -mindepth 1 -maxdepth 1 -print -quit)" ] \
-    || fail "--out must be empty; refusing to replace existing artifacts: ${output_dir}"
-else
-  mkdir -p "${output_dir}"
-fi
-output_dir="$(CDPATH= cd -- "${output_dir}" && pwd)"
-log_file="${output_dir}.build.log"
-
-command -v kubectl >/dev/null 2>&1 || fail "kubectl is required"
-kube get nodes >/dev/null 2>&1 || fail "Cannot reach the cluster with kubectl context ${kube_context}"
-node_arches="$(kube get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.architecture}{"\n"}{end}' | sort -u | tr '\n' ' ')"
-case " ${node_arches}" in
-  *" amd64 "*) ;;
-  *) fail "Context ${kube_context} has no amd64 node (found: ${node_arches}); this builds linux/amd64 natively" ;;
-esac
-
 pod="godot-templates-$(date +%Y%m%d-%H%M%S)"
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-log_pid=""
-cleanup() {
-  local status=$?
-  [ -z "${log_pid}" ] || kill "${log_pid}" 2>/dev/null || true
-  if [ "${keep_pod}" = true ]; then
-    echo "[build-remote] Leaving pod ${namespace}/${pod} in place (--keep-pod); delete it with:" >&2
-    echo "  kubectl --context ${kube_context} -n ${namespace} delete pod ${pod}" >&2
-  else
-    kube -n "${namespace}" delete pod "${pod}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  fi
-  exit "${status}"
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM
-
-echo "[build-remote] context=${kube_context} namespace=${namespace} pod=${pod}"
-echo "[build-remote] ${build_kind} ${template_version}: ${scons_jobs} jobs, limits ${cpu_limit} CPU / ${memory_gib}Gi / ${storage_gib}Gi disk"
-
-kube apply -f - >/dev/null <<EOF
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ${namespace}
-  labels:
-    app.kubernetes.io/managed-by: breaka-v8-builder
----
-apiVersion: v1
-kind: ResourceQuota
-metadata:
-  name: build-limits
-  namespace: ${namespace}
-spec:
-  hard:
-    pods: "2"
-    limits.cpu: "$((cpu_limit + 1))"
-    limits.memory: "$((memory_gib + 1))Gi"
-EOF
-
-busy="$(kube -n "${namespace}" get pods -l app.kubernetes.io/name=breaka-v8-builder --no-headers 2>/dev/null | awk '{print $1}' | tr '\n' ' ')"
-[ -z "${busy}" ] || fail "Another build is running in ${namespace}: ${busy}(delete it first)"
-
-kube create -f - >/dev/null <<EOF
+pod_manifest() {
+  cat <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
@@ -207,6 +154,73 @@ spec:
   - {name: out, emptyDir: {}}
   - {name: node-share, emptyDir: {}}
 EOF
+}
+
+if [ "${print_manifest}" = true ]; then
+  pod_manifest
+  exit 0
+fi
+
+if [ -e "${output_dir}" ]; then
+  [ -d "${output_dir}" ] || fail "--out exists but is not a directory: ${output_dir}"
+  [ -z "$(find "${output_dir}" -mindepth 1 -maxdepth 1 -print -quit)" ] \
+    || fail "--out must be empty; refusing to replace existing artifacts: ${output_dir}"
+else
+  mkdir -p "${output_dir}"
+fi
+output_dir="$(CDPATH= cd -- "${output_dir}" && pwd)"
+log_file="${output_dir}.build.log"
+
+command -v kubectl >/dev/null 2>&1 || fail "kubectl is required"
+kube get nodes >/dev/null 2>&1 || fail "Cannot reach the cluster with kubectl context ${kube_context}"
+node_arches="$(kube get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.architecture}{"\n"}{end}' | sort -u | tr '\n' ' ')"
+case " ${node_arches}" in
+  *" amd64 "*) ;;
+  *) fail "Context ${kube_context} has no amd64 node (found: ${node_arches}); this builds linux/amd64 natively" ;;
+esac
+
+log_pid=""
+cleanup() {
+  local status=$?
+  [ -z "${log_pid}" ] || kill "${log_pid}" 2>/dev/null || true
+  if [ "${keep_pod}" = true ]; then
+    echo "[build-remote] Leaving pod ${namespace}/${pod} in place (--keep-pod); delete it with:" >&2
+    echo "  kubectl --context ${kube_context} -n ${namespace} delete pod ${pod}" >&2
+  else
+    kube -n "${namespace}" delete pod "${pod}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  fi
+  exit "${status}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+echo "[build-remote] context=${kube_context} namespace=${namespace} pod=${pod}"
+echo "[build-remote] ${build_kind} ${template_version}: ${scons_jobs} jobs, limits ${cpu_limit} CPU / ${memory_gib}Gi / ${storage_gib}Gi disk"
+
+kube apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${namespace}
+  labels:
+    app.kubernetes.io/managed-by: breaka-v8-builder
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: build-limits
+  namespace: ${namespace}
+spec:
+  hard:
+    pods: "2"
+    limits.cpu: "$((cpu_limit + 1))"
+    limits.memory: "$((memory_gib + 1))Gi"
+EOF
+
+busy="$(kube -n "${namespace}" get pods -l app.kubernetes.io/name=breaka-v8-builder --no-headers 2>/dev/null | awk '{print $1}' | tr '\n' ' ')"
+[ -z "${busy}" ] || fail "Another build is running in ${namespace}: ${busy}(delete it first)"
+
+pod_manifest | kube create -f - >/dev/null
 
 echo "[build-remote] waiting for the pod to start (image pulls)"
 if ! kube -n "${namespace}" wait --for=condition=Ready "pod/${pod}" --timeout=20m >/dev/null; then
