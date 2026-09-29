@@ -1,7 +1,7 @@
 # Breaka V8 Linux Godot Builder
 
-This folder builds the local Godot 4.7dev + GodotJS source tree in Docker for
-Breaka’s Linux V8 RPG export. It never selects GodotJSC, QuickJS, or QuickJS-NG.
+This folder builds the local Godot 4.7.x + GodotJS source tree in Docker for
+Breaka’s Linux V8 RPG export (Godot 4.7.2 base). It never selects GodotJSC, QuickJS, or QuickJS-NG.
 
 The builder follows the GodotJS Linux workflow: Ubuntu 22.04, Node 24, SCons
 4.10.1, a prebuilt GodotJS TypeScript runtime, and `platform=linuxbsd`.
@@ -35,8 +35,9 @@ directory. On macOS that is:
 ```
 
 By default, `<template-resolver-version>` is derived from the selected source
-checkout's `version.py` (for the current source, `4.7.dev`). This is the
-directory name Godot's export resolver uses. It intentionally does not use the
+checkout's `version.py` (for the current source, `4.7.2.stable`; the patch
+number is part of the name only when it is non-zero, as in `4.7.dev`). This is
+the directory name Godot's export resolver uses. It intentionally does not use the
 editor's display-only custom-build suffix; pass `--template-version` only when
 an export resolver explicitly requires a different directory.
 
