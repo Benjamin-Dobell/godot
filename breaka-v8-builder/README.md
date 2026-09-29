@@ -44,6 +44,32 @@ an export resolver explicitly requires a different directory.
 The wrapper refuses to overwrite a non-empty artifact directory. Use a fresh
 `--out` path for a new build.
 
+## Build on a Linux Kubernetes node
+
+Docker Desktop on Apple Silicon has to run the `linux/amd64` build under emulation, which is slow and
+fragile. `build-remote.sh` runs the same build natively on an amd64 Kubernetes node instead (by default
+the `breaka-ubuntu1` context):
+
+```sh
+./breaka-v8-builder/build-remote.sh \
+  --source /path/to/clean-godot \
+  --out /path/to/empty-output-dir
+```
+
+It creates (or reuses) the `breaka-builds` namespace with a ResourceQuota, starts one unprivileged pod
+(`ubuntu:22.04`, Node copied from `node:24-bookworm-slim` by an init container, exactly as the
+Dockerfile does), streams the source tree into it, runs `container/install-toolchain.sh`,
+`container/bundle-godotjs-runtime.sh` and `container/build-godot.sh`, follows the log
+(`<out>.build.log`), copies `/out` back, writes `REMOTE-BUILD-INFO` (node, limits, source revisions and
+the SHA-256 of every artifact) and deletes the pod. The Dockerfile runs the same three scripts, so the
+two paths cannot drift.
+
+The node also hosts production game servers, so the pod is capped (default 4 CPUs, 8 GiB memory, 40 GiB
+disk, 8 hour deadline, `--jobs 4`) and requests little (500m CPU, 2 GiB), which makes it the first
+workload the kernel reclaims under pressure. Watch `kubectl --context breaka-ubuntu1 top nodes` during
+a build. The script deletes the pod when it exits, including on Ctrl-C; the deadline bounds it if the
+client dies. `--keep-pod` retains it for debugging.
+
 ## Clean, revision-pinned source context
 
 For a reproducible build, point `--source` at a clean Godot checkout with its
