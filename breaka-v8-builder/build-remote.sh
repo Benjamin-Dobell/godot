@@ -234,7 +234,9 @@ remote() {
 
 echo "[build-remote] streaming ${build_source_dir} into the pod"
 local_files="$(find "${build_source_dir}" -type f | wc -l | tr -d ' ')"
-COPYFILE_DISABLE=1 tar -C "${build_source_dir}" -czf - . \
+# --no-xattrs: macOS tar otherwise writes a LIBARCHIVE.xattr header per file (com.apple.provenance),
+# which GNU tar in the pod warns about once per file.
+COPYFILE_DISABLE=1 tar --no-xattrs -C "${build_source_dir}" -czf - . \
   | kube -n "${namespace}" exec -i "${pod}" -c builder -- tar -xzf - -C /src
 remote_files="$(remote sh -c 'find /src -type f | wc -l' | tr -d ' \r')"
 [ "${local_files}" = "${remote_files}" ] \

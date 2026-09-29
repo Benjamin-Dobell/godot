@@ -70,6 +70,10 @@ workload the kernel reclaims under pressure. Watch `kubectl --context breaka-ubu
 a build. The script deletes the pod when it exits, including on Ctrl-C; the deadline bounds it if the
 client dies. `--keep-pod` retains it for debugging.
 
+Measured (2026-09-30, `template` kind, both `template_release` and `template_debug`, `--jobs 4 --cpu 4
+--memory 8`): 70 minutes end to end, the pod peaking near 0.8 GiB of memory and 4 cores, the node at about
+66% CPU while it ran and no production pod restarted.
+
 ## Clean, revision-pinned source context
 
 For a reproducible build, point `--source` at a clean Godot checkout with its
