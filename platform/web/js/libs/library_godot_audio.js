@@ -886,7 +886,8 @@ class Bus {
 	 */
 	static addAt(index) {
 		const newBus = GodotAudio.Bus.create();
-		if (index !== newBus.getId()) {
+		// AudioServer::add_bus passes -1 for append; create() already appended the bus.
+		if (index !== -1 && index !== newBus.getId()) {
 			GodotAudio.Bus.move(newBus.getId(), index);
 		}
 	}
