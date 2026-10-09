@@ -41,6 +41,11 @@ Error AudioDriverDummy::init() {
 
 	if (mix_rate == -1) {
 		mix_rate = _get_configured_mix_rate();
+		// Web's zero rate asks the browser to choose. Dummy has no audio context,
+		// so it must resolve that request before its mixer consumes the rate.
+		if (mix_rate == 0) {
+			mix_rate = AudioDriverManager::DEFAULT_MIX_RATE;
+		}
 	}
 
 	channels = get_channels();

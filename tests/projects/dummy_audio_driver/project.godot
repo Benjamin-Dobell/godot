@@ -1,0 +1,17 @@
+config_version=5
+
+[application]
+config/name="Dummy audio driver regression"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=320
+window/size/viewport_height=240
+
+[audio]
+driver/mix_rate=0
+driver/mix_rate.web=0
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
