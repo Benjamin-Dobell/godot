@@ -123,7 +123,6 @@ private:
 	Mutex mutex;
 	Thread thread;
 	bool quit = false;
-	int32_t state[STATE_MAX] = { 0 };
 
 	static void _audio_thread_func(void *p_data);
 

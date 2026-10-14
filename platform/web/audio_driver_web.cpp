@@ -398,11 +398,14 @@ void AudioDriverWorklet::_audio_thread_func(void *p_data) {
 	int rpos = 0;
 	int to_read = 0;
 	int32_t step = 0;
+	// The buffers shared with the processor are not the driver's own: see `ring_create`.
+	godot_audio_worklet_ring_create(in_samples, out_samples);
 	while (!driver->quit) {
 		if (to_read) {
 			driver->lock();
+			godot_audio_worklet_ring_read(driver->get_input_rb(), rpos, to_read);
 			driver->_audio_driver_capture(rpos, to_read);
-			godot_audio_worklet_state_add(driver->state, STATE_SAMPLES_IN, -to_read);
+			godot_audio_worklet_state_add(STATE_SAMPLES_IN, -to_read);
 			driver->unlock();
 			rpos += to_read;
 			if (rpos >= in_samples) {
@@ -412,16 +415,17 @@ void AudioDriverWorklet::_audio_thread_func(void *p_data) {
 		if (to_write) {
 			driver->lock();
 			driver->_audio_driver_process(wpos, to_write);
-			godot_audio_worklet_state_add(driver->state, STATE_SAMPLES_OUT, to_write);
+			godot_audio_worklet_ring_write(driver->get_output_rb(), wpos, to_write);
+			godot_audio_worklet_state_add(STATE_SAMPLES_OUT, to_write);
 			driver->unlock();
 			wpos += to_write;
 			if (wpos >= out_samples) {
 				wpos -= out_samples;
 			}
 		}
-		step = godot_audio_worklet_state_wait(driver->state, STATE_PROCESS, step, 1);
-		to_write = out_samples - godot_audio_worklet_state_get(driver->state, STATE_SAMPLES_OUT);
-		to_read = godot_audio_worklet_state_get(driver->state, STATE_SAMPLES_IN);
+		step = godot_audio_worklet_state_wait(STATE_PROCESS, step, 1);
+		to_write = out_samples - godot_audio_worklet_state_get(STATE_SAMPLES_OUT);
+		to_read = godot_audio_worklet_state_get(STATE_SAMPLES_IN);
 	}
 }
 
@@ -433,7 +437,7 @@ Error AudioDriverWorklet::create(int &p_buffer_size, int p_channels) {
 }
 
 void AudioDriverWorklet::start(float *p_out_buf, int p_out_buf_size, float *p_in_buf, int p_in_buf_size) {
-	godot_audio_worklet_start(p_in_buf, p_in_buf_size, p_out_buf, p_out_buf_size, state);
+	// The mix thread makes the buffers it shares with the processor and starts it.
 	thread.start(_audio_thread_func, this);
 }
 

@@ -1949,10 +1949,49 @@ mergeInto(LibraryManager.library, _GodotAudio);
  */
 const GodotAudioWorklet = {
 	$GodotAudioWorklet__deps: ['$GodotAudio', '$GodotConfig'],
+	// Called on the main thread with what `ring_create` made on the mix thread.
+	$GodotAudioWorklet__postset: 'Module["godotAudioWorkletStart"] = GodotAudioWorklet.start;',
 	$GodotAudioWorklet: {
 		promise: null,
 		worklet: null,
 		ring_buffer: null,
+		// The mix thread's views of the buffers it shares with the processor.
+		ring: null,
+
+		// The processor is given buffers of its own, never views of the engine's memory: a
+		// browser can keep an audio worklet, and everything it references, alive after its
+		// page is gone (WebKit does, for as long as any worklet node's processor has not
+		// ended), and a view of the engine's memory would keep the whole of that memory.
+		// They are made by the mix thread, the only other thread that uses them.
+		ring_create: function (p_in_size, p_out_size) {
+			const state_size = 4;
+			const state_bytes = state_size * Int32Array.BYTES_PER_ELEMENT;
+			const in_bytes = p_in_size * Float32Array.BYTES_PER_ELEMENT;
+			const out_bytes = p_out_size * Float32Array.BYTES_PER_ELEMENT;
+			const shared = new SharedArrayBuffer(state_bytes + in_bytes + out_bytes);
+			const ring = {
+				state: new Int32Array(shared, 0, state_size),
+				in_buffer: new Float32Array(shared, state_bytes, p_in_size),
+				out_buffer: new Float32Array(shared, state_bytes + in_bytes, p_out_size),
+			};
+			GodotAudioWorklet.ring = ring;
+			// Emscripten's own message from a thread to the main thread's `Module`. Its
+			// keys are deliberately unquoted: Closure renames them in the runtime too.
+			postMessage({
+				cmd: 'callHandler',
+				handler: 'godotAudioWorkletStart',
+				args: [ring.in_buffer, ring.out_buffer, ring.state],
+			});
+		},
+
+		// Copies `p_len` samples from `p_pos` on, wrapping at the end, to the same positions.
+		ring_copy: function (p_dst, p_src, p_pos, p_len) {
+			const high = Math.min(p_len, p_src.length - p_pos);
+			p_dst.set(p_src.subarray(p_pos, p_pos + high), p_pos);
+			if (p_len > high) {
+				p_dst.set(p_src.subarray(0, p_len - high), 0);
+			}
+		},
 
 		create: function (channels) {
 			const path = GodotConfig.locate_file('godot.audio.worklet.js');
@@ -1972,6 +2011,9 @@ const GodotAudioWorklet = {
 		},
 
 		start: function (in_buf, out_buf, state) {
+			if (GodotAudioWorklet.promise === null) {
+				return; // Closed before the mix thread's buffers arrived.
+			}
 			GodotAudioWorklet.promise.then(function () {
 				const node = GodotAudioWorklet.worklet;
 				node.connect(GodotAudio.ctx.destination);
@@ -2118,19 +2160,22 @@ const GodotAudioWorklet = {
 		return 0;
 	},
 
-	godot_audio_worklet_start__proxy: 'sync',
-	godot_audio_worklet_start__sig: 'viiiii',
-	godot_audio_worklet_start: function (
-		p_in_buf,
-		p_in_size,
-		p_out_buf,
-		p_out_size,
-		p_state
-	) {
-		const out_buffer = GodotRuntime.heapSub(HEAPF32, p_out_buf, p_out_size);
-		const in_buffer = GodotRuntime.heapSub(HEAPF32, p_in_buf, p_in_size);
-		const state = GodotRuntime.heapSub(HEAP32, p_state, 4);
-		GodotAudioWorklet.start(in_buffer, out_buffer, state);
+	// The functions below run on the mix thread.
+	godot_audio_worklet_ring_create__sig: 'vii',
+	godot_audio_worklet_ring_create: function (p_in_size, p_out_size) {
+		GodotAudioWorklet.ring_create(p_in_size, p_out_size);
+	},
+
+	godot_audio_worklet_ring_read__sig: 'viii',
+	godot_audio_worklet_ring_read: function (p_in_buf, p_pos, p_len) {
+		const ring = GodotAudioWorklet.ring.in_buffer;
+		GodotAudioWorklet.ring_copy(GodotRuntime.heapSub(HEAPF32, p_in_buf, ring.length), ring, p_pos, p_len);
+	},
+
+	godot_audio_worklet_ring_write__sig: 'viii',
+	godot_audio_worklet_ring_write: function (p_out_buf, p_pos, p_len) {
+		const ring = GodotAudioWorklet.ring.out_buffer;
+		GodotAudioWorklet.ring_copy(ring, GodotRuntime.heapSub(HEAPF32, p_out_buf, ring.length), p_pos, p_len);
 	},
 
 	godot_audio_worklet_start_no_threads__proxy: 'sync',
@@ -2156,24 +2201,20 @@ const GodotAudioWorklet = {
 	},
 
 	godot_audio_worklet_state_wait__sig: 'iiii',
-	godot_audio_worklet_state_wait: function (
-		p_state,
-		p_idx,
-		p_expected,
-		p_timeout
-	) {
-		Atomics.wait(HEAP32, (p_state >> 2) + p_idx, p_expected, p_timeout);
-		return Atomics.load(HEAP32, (p_state >> 2) + p_idx);
+	godot_audio_worklet_state_wait: function (p_idx, p_expected, p_timeout) {
+		const state = GodotAudioWorklet.ring.state;
+		Atomics.wait(state, p_idx, p_expected, p_timeout);
+		return Atomics.load(state, p_idx);
 	},
 
-	godot_audio_worklet_state_add__sig: 'iiii',
-	godot_audio_worklet_state_add: function (p_state, p_idx, p_value) {
-		return Atomics.add(HEAP32, (p_state >> 2) + p_idx, p_value);
+	godot_audio_worklet_state_add__sig: 'iii',
+	godot_audio_worklet_state_add: function (p_idx, p_value) {
+		return Atomics.add(GodotAudioWorklet.ring.state, p_idx, p_value);
 	},
 
-	godot_audio_worklet_state_get__sig: 'iii',
-	godot_audio_worklet_state_get: function (p_state, p_idx) {
-		return Atomics.load(HEAP32, (p_state >> 2) + p_idx);
+	godot_audio_worklet_state_get__sig: 'ii',
+	godot_audio_worklet_state_get: function (p_idx) {
+		return Atomics.load(GodotAudioWorklet.ring.state, p_idx);
 	},
 };
 
