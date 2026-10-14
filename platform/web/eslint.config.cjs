@@ -30,6 +30,7 @@ const emscriptenGlobals = {
 	'_malloc': true,
 	'autoAddDeps': true,
 	'addToLibrary': true,
+	'callUserCallback': true,
 	'addOnPostRun': true,
 	'getValue': true,
 	'lengthBytesUTF8': true,

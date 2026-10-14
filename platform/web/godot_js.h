@@ -49,6 +49,7 @@ extern void godot_js_config_canvas_id_get(char *p_ptr, int p_ptr_max);
 // OS
 extern void godot_js_os_finish_async(void (*p_callback)());
 extern void godot_js_os_request_quit_cb(void (*p_callback)());
+extern void godot_js_os_page_unload_cb(void (*p_callback)());
 extern int godot_js_os_fs_is_persistent();
 extern void godot_js_os_fs_sync(void (*p_callback)());
 extern int godot_js_os_execute(const char *p_path, const char *p_json_args);

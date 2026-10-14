@@ -309,13 +309,25 @@ const GodotOS = {
 		request_quit: function () {},
 		_async_cbs: [],
 		_fs_sync_promise: null,
+		_page_unload_listener: null,
 
 		atexit: function (p_promise_cb) {
 			GodotOS._async_cbs.push(p_promise_cb);
 		},
 
+		// Each exit callback runs once, whichever of the two ways of finishing gets to it.
+		take_exit_cbs: function () {
+			const cbs = GodotOS._async_cbs;
+			GodotOS._async_cbs = [];
+			return cbs;
+		},
+
 		cleanup: function (exit_code) {
 			const cb = GodotConfig.on_exit;
+			if (GodotOS._page_unload_listener) {
+				window.removeEventListener('pagehide', GodotOS._page_unload_listener);
+				GodotOS._page_unload_listener = null;
+			}
 			GodotFS.deinit();
 			GodotConfig.clear();
 			if (cb) {
@@ -323,10 +335,21 @@ const GodotOS = {
 			}
 		},
 
+		// For a page that is being discarded: nothing asynchronous can be waited for anymore,
+		// so each exit callback gets to run its synchronous part, whatever it started is left
+		// to finish (or not) by itself, and there is no final file system sync.
+		finish_now: function () {
+			GodotOS.take_exit_cbs().forEach(function (cb) {
+				new Promise(cb).catch(function (err) {
+					GodotRuntime.error('Exit callback failed.', err);
+				});
+			});
+		},
+
 		finish_async: function (callback) {
 			GodotOS._fs_sync_promise.then(function (err) {
 				const promises = [];
-				GodotOS._async_cbs.forEach(function (cb) {
+				GodotOS.take_exit_cbs().forEach(function (cb) {
 					promises.push(new Promise(cb));
 				});
 				return Promise.all(promises);
@@ -352,6 +375,26 @@ const GodotOS = {
 	godot_js_os_request_quit_cb__sig: 'vi',
 	godot_js_os_request_quit_cb: function (p_callback) {
 		GodotOS.request_quit = GodotRuntime.get_func(p_callback);
+	},
+
+	godot_js_os_page_unload_cb__proxy: 'sync',
+	godot_js_os_page_unload_cb__sig: 'vi',
+	godot_js_os_page_unload_cb__deps: ['$callUserCallback'],
+	godot_js_os_page_unload_cb: function (p_callback) {
+		if (typeof window === 'undefined') {
+			return; // Not running in a page.
+		}
+		const func = GodotRuntime.get_func(p_callback);
+		GodotOS._page_unload_listener = function (p_event) {
+			if (p_event.persisted) {
+				// Kept for back/forward navigation: the page may be shown again, still running.
+				return;
+			}
+			GodotOS.finish_now();
+			// The callback ends the runtime, which Emscripten does by throwing.
+			callUserCallback(func);
+		};
+		window.addEventListener('pagehide', GodotOS._page_unload_listener);
 	},
 
 	godot_js_os_fs_is_persistent__proxy: 'sync',

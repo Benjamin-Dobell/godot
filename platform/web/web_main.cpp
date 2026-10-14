@@ -58,6 +58,10 @@ static uint64_t target_ticks = 0;
 
 static bool main_started = false;
 static bool shutdown_complete = false;
+#if defined(THREADS_ENABLED) && !defined(PROXY_TO_PTHREAD_ENABLED)
+static bool main_loop_callback_running = false;
+static bool page_unload_pending = false;
+#endif
 
 static DisplayServerWeb *get_web_display_server() {
 	DisplayServer *display_server = DisplayServer::get_singleton();
@@ -67,10 +71,8 @@ static DisplayServerWeb *get_web_display_server() {
 	return static_cast<DisplayServerWeb *>(display_server);
 }
 
-void exit_callback() {
-	if (!shutdown_complete) {
-		return; // Still waiting.
-	}
+// Ends the engine, then the Emscripten runtime. Does not return.
+static void exit_runtime() {
 	if (main_started) {
 		Main::cleanup();
 		main_started = false;
@@ -82,11 +84,40 @@ void exit_callback() {
 	emscripten_force_exit(exit_code); // Exit runtime.
 }
 
+void exit_callback() {
+	if (!shutdown_complete) {
+		return; // Still waiting.
+	}
+	exit_runtime();
+}
+
 void cleanup_after_sync() {
 	shutdown_complete = true;
 }
 
-void main_loop_callback() {
+#if defined(THREADS_ENABLED) && !defined(PROXY_TO_PTHREAD_ENABLED)
+// The browser is discarding the page (reload, navigation away, closed tab), so no main loop
+// callback will run again and the exit above, which spans several of them, cannot happen.
+// The engine's threads must still be ended by the engine: a thread blocked in a wait never
+// returns to its worker's event loop, and a browser that cannot interrupt the wait (WebKit)
+// keeps that worker, and with it the page's whole WebAssembly memory and compiled module,
+// alive in its process after the page is gone. So the engine exits here, in one go, without
+// the final file system sync, which could not complete anymore.
+//
+// With `proxy_to_pthread` the engine does not run on the thread that receives this event and
+// cannot be made to exit from it in time, so the callback is not registered there.
+void page_unload_callback() {
+	if (main_loop_callback_running) {
+		// Dispatched from inside an iteration (e.g. a script removed the frame the engine
+		// runs in). The engine cannot be torn down beneath it; exit as soon as it returns.
+		page_unload_pending = true;
+		return;
+	}
+	exit_runtime();
+}
+#endif
+
+static void main_loop_iteration() {
 #ifndef PROXY_TO_PTHREAD_ENABLED
 	uint64_t current_ticks = os->get_ticks_usec();
 #endif
@@ -121,6 +152,19 @@ void main_loop_callback() {
 		target_ticks += frame_delay;
 		target_ticks = MIN(MAX(target_ticks, current_ticks - frame_delay), current_ticks + frame_delay);
 	}
+#endif
+}
+
+void main_loop_callback() {
+#if defined(THREADS_ENABLED) && !defined(PROXY_TO_PTHREAD_ENABLED)
+	main_loop_callback_running = true;
+	main_loop_iteration();
+	main_loop_callback_running = false;
+	if (page_unload_pending) {
+		exit_runtime();
+	}
+#else
+	main_loop_iteration();
 #endif
 }
 
@@ -172,6 +216,9 @@ extern EMSCRIPTEN_KEEPALIVE int godot_web_main(int argc, char *argv[]) {
 	print_web_header();
 
 	main_started = true;
+#if defined(THREADS_ENABLED) && !defined(PROXY_TO_PTHREAD_ENABLED)
+	godot_js_os_page_unload_cb(&page_unload_callback);
+#endif
 
 	// Ease up compatibility.
 	ResourceLoader::set_abort_on_missing_resources(false);
