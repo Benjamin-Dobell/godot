@@ -566,7 +566,7 @@ const GodotInput = {
 		}
 		GodotEventListeners.add(canvas, 'touchstart', touch_cb.bind(null, 0), false);
 		GodotEventListeners.add(canvas, 'touchend', touch_cb.bind(null, 1), false);
-		GodotEventListeners.add(canvas, 'touchcancel', touch_cb.bind(null, 1), false);
+		GodotEventListeners.add(canvas, 'touchcancel', touch_cb.bind(null, 3), false);
 		GodotEventListeners.add(canvas, 'touchmove', touch_cb.bind(null, 2), false);
 	},
 

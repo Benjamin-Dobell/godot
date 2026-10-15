@@ -765,7 +765,7 @@ void DisplayServerWeb::_touch_callback(int p_type, int p_count) {
 
 			Input::get_singleton()->parse_input_event(ev);
 		} else {
-			// touchstart/touchend
+			// touchstart/touchend/touchcancel
 			Ref<InputEventScreenTouch> ev;
 
 			// Resume audio context after input in case autoplay was denied.
@@ -775,6 +775,7 @@ void DisplayServerWeb::_touch_callback(int p_type, int p_count) {
 			ev->set_index(touch_event.identifier[i]);
 			ev->set_position(point);
 			ev->set_pressed(p_type == 0);
+			ev->set_canceled(p_type == 3);
 			ds->touches[i] = point;
 
 			Input::get_singleton()->parse_input_event(ev);
