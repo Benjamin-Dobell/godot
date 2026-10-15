@@ -33,6 +33,7 @@
 TEST_FORCE_LINK(test_control)
 
 #include "core/input/input_map.h" // IWYU pragma: keep // Used by `SEND_GUI_ACTION` macro.
+#include "core/object/message_queue.h"
 #include "scene/2d/node_2d.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
@@ -41,6 +42,68 @@ TEST_FORCE_LINK(test_control)
 #include "tests/signal_watcher.h"
 
 namespace TestControl {
+
+class DesiredSizeControl : public Control {
+	Size2 desired_size;
+
+public:
+	void set_desired_size(const Size2 &p_size) {
+		desired_size = p_size;
+		update_desired_size();
+	}
+
+	Size2 get_desired_size() const override {
+		return desired_size;
+	}
+};
+
+TEST_CASE("[SceneTree][Control] Desired size preserves parent-owned anchor axes") {
+	for (bool stretch_x : { false, true }) {
+		for (bool stretch_y : { false, true }) {
+			CAPTURE(stretch_x);
+			CAPTURE(stretch_y);
+			Control *parent = memnew(Control);
+			DesiredSizeControl *child = memnew(DesiredSizeControl);
+			SceneTree::get_singleton()->get_root()->add_child(parent);
+			parent->set_size(Size2(390, 844));
+			parent->add_child(child);
+			child->set_anchor(SIDE_RIGHT, stretch_x ? 1 : 0);
+			child->set_anchor(SIDE_BOTTOM, stretch_y ? 1 : 0);
+			child->set_offset(SIDE_LEFT, 12);
+			child->set_offset(SIDE_TOP, 8);
+			child->set_offset(SIDE_RIGHT, stretch_x ? -12 : 112);
+			child->set_offset(SIDE_BOTTOM, stretch_y ? -8 : 108);
+			MessageQueue::get_singleton()->flush();
+
+			child->set_desired_size(Size2(200, 140));
+			MessageQueue::get_singleton()->flush();
+			CHECK(child->get_size().is_equal_approx(Size2(stretch_x ? 366 : 200, stretch_y ? 828 : 140)));
+
+			parent->set_size(Size2(768, 1024));
+			CHECK(child->get_size().is_equal_approx(Size2(stretch_x ? 744 : 200, stretch_y ? 1008 : 140)));
+			// Content changes after the parent resize are delivered through the deferred desired-size update.
+			child->set_desired_size(Size2(373, 130));
+			CHECK(child->get_bound_desired_size().is_equal_approx(Size2(373, 130)));
+			MessageQueue::get_singleton()->flush();
+			CHECK(child->get_size().is_equal_approx(Size2(stretch_x ? 744 : 373, stretch_y ? 1008 : 130)));
+			if (stretch_x) {
+				CHECK_EQ(child->get_offset(SIDE_RIGHT), -12);
+			}
+			if (stretch_y) {
+				CHECK_EQ(child->get_offset(SIDE_BOTTOM), -8);
+			}
+
+			child->set_desired_size(Size2(900, 1200));
+			MessageQueue::get_singleton()->flush();
+			CHECK(child->get_size().is_equal_approx(Size2(stretch_x ? 744 : 900, stretch_y ? 1008 : 1200)));
+			child->set_desired_size(Size2(180, 110));
+			MessageQueue::get_singleton()->flush();
+			CHECK(child->get_size().is_equal_approx(Size2(stretch_x ? 744 : 180, stretch_y ? 1008 : 110)));
+			memdelete(parent);
+			MessageQueue::get_singleton()->flush();
+		}
+	}
+}
 
 TEST_CASE("[SceneTree][Control] Transforms") {
 	SUBCASE("[Control][Global Transform] Global Transform should be accessible while not in SceneTree.") { // GH-79453

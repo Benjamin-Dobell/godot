@@ -2130,6 +2130,13 @@ void Control::grow_to_desired_size() {
 	if (desired_size <= get_combined_minimum_size()) {
 		return;
 	}
+	// A stretched axis belongs to the parent's anchor rectangle, not the content.
+	if (data.anchor[SIDE_LEFT] != data.anchor[SIDE_RIGHT]) {
+		desired_size.x = get_size().x;
+	}
+	if (data.anchor[SIDE_TOP] != data.anchor[SIDE_BOTTOM]) {
+		desired_size.y = get_size().y;
+	}
 
 	if (data.expanded_by_desired_size) {
 		set_size(desired_size);
