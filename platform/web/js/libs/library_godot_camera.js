@@ -127,6 +127,22 @@ const GodotCamera = {
 		VIDEO_PLAY_TIMEOUT_MS: 5000,
 
 		/**
+		 * Gives back the storage of a frame read with Canvas 2D's getImageData() once its
+		 * pixels have been copied out. getImageData() allocates a frame-sized buffer on every
+		 * call and otherwise only the collector frees it; at camera frame rates that is tens
+		 * to hundreds of megabytes of dead buffers a second. Detaching the buffer
+		 * (ArrayBuffer.prototype.transfer, Safari 17.4, Chrome 114, Firefox 122) frees it now.
+		 * @param {Uint8ClampedArray} pixelData The `data` of an ImageData that is not used again
+		 */
+		releaseImageDataStorage: function (pixelData) {
+			const buffer = pixelData.buffer;
+			// Bracket access: the name is not in every Closure externs set and must not be renamed.
+			if (typeof buffer['transfer'] === 'function') {
+				buffer['transfer'](0);
+			}
+		},
+
+		/**
 		 * Ensures a camera's main-thread buffer pool holds MAIN_THREAD_POOL_SIZE
 		 * buffers of the given size, reallocating the whole pool if the required
 		 * size changed (e.g. a resolution change). Only meaningful for capture
@@ -422,6 +438,13 @@ function processImageBitmap(imageBitmap) {
 
 		const poolBuffer = new Uint8Array(arrayBuffer);
 		poolBuffer.set(imageData.data);
+		// getImageData() allocates a frame-sized buffer on every call and only the collector
+		// can free it. This worker allocates nothing else, so it collects late: in Safari the
+		// dead frames reached 1.4 GB within 26 s of a 1280x720 camera opening. Detaching the
+		// buffer gives its storage back now.
+		if (typeof imageData.data.buffer.transfer === 'function') {
+			imageData.data.buffer.transfer(0);
+		}
 
 		return {
 			pixelData: poolBuffer,
@@ -1241,14 +1264,16 @@ self.onmessage = async function(event) {
 							currentCamera.canvasContext.drawImage(video, 0, 0, _width, _height);
 							const imageData = currentCamera.canvasContext.getImageData(0, 0, _width, _height);
 							const pixelData = imageData.data;
+							const pixelDataLength = pixelData.length;
 
 							GodotCamera._heapCopyPixelData(pixelData);
+							GodotCamera.releaseImageDataStorage(pixelData);
 
 							GodotCamera.sendGetPixelDataCallback(
 								callback,
 								context,
 								GodotCamera._cachedDataPtr,
-								pixelData.length,
+								pixelDataLength,
 								_width,
 								_height,
 								currentCamera.facingMode,
