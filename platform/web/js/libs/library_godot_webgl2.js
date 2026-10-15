@@ -30,7 +30,68 @@
 
 const GodotWebGL2 = {
 	$GodotWebGL2__deps: ['$GL', '$GodotRuntime'],
-	$GodotWebGL2: {},
+	$GodotWebGL2__postset: 'GL.getNewId = GodotWebGL2.getNewId;',
+	$GodotWebGL2: {
+		// Id 0 is GL's null object, so real ids start at 1.
+		FIRST_OBJECT_ID: 1,
+		// A rescan for freed slots costs one pass over the table. Allowing one only after a
+		// quarter of the table's size in allocations since the last (and at least this many, so
+		// small tables do not rescan on every allocation) keeps allocation amortized constant;
+		// a table whose freed slots are reused settles within about a third above its peak use.
+		RESCAN_ALLOCATION_SHIFT: 2,
+		MINIMUM_ALLOCATIONS_BEFORE_RESCAN: 64,
+
+		/**
+		 * Replaces Emscripten's `GL.getNewId` (src/lib/libwebgl.js, 4.0.19).
+		 *
+		 * Emscripten hands out ids from one counter shared by every kind of GL object, never
+		 * reuses an id, and pads each object table with nulls up to the id it hands out, on
+		 * the stated assumption that "creation is fairly rare". The renderer creates and
+		 * deletes about nine sync objects every frame and roughly 100,000 buffers and vertex
+		 * arrays during a level load, so every table in use grew by 8 bytes for each GL
+		 * object of any kind ever created: about 80 MB an hour with a game idle.
+		 *
+		 * Each table gets its own ids here and the slots that deletion clears are reused, as
+		 * native GL drivers reuse names. Emscripten's delete functions already null the slot
+		 * (`GL.buffers[id] = null`, and the same for every other kind), which is all this
+		 * needs. `GL.counter` is kept above every id handed out because `glGetProgramiv`
+		 * rejects ids at or beyond it.
+		 *
+		 * @param {Array} table The GL object table to allocate from
+		 * @returns {number} A free id in that table
+		 */
+		getNewId: function (table) {
+			const length = table.length;
+			let id = table.godotNextId || GodotWebGL2.FIRST_OBJECT_ID;
+			table.godotAllocationsSinceRescan = (table.godotAllocationsSinceRescan || 0) + 1;
+			// Take the first cleared slot at or after the last one handed out.
+			while (id < length && table[id] != null) {
+				id++;
+			}
+			if (id >= length) {
+				// Nothing free ahead: look for slots freed behind, if enough allocations have
+				// paid for the pass.
+				const rescanAfter = (length >> GodotWebGL2.RESCAN_ALLOCATION_SHIFT)
+					+ GodotWebGL2.MINIMUM_ALLOCATIONS_BEFORE_RESCAN;
+				if (table.godotAllocationsSinceRescan > rescanAfter) {
+					table.godotAllocationsSinceRescan = 0;
+					id = GodotWebGL2.FIRST_OBJECT_ID;
+					while (id < length && table[id] != null) {
+						id++;
+					}
+				}
+				// Still nothing: append.
+				if (id >= length) {
+					id = length > GodotWebGL2.FIRST_OBJECT_ID ? length : GodotWebGL2.FIRST_OBJECT_ID;
+				}
+			}
+			table.godotNextId = id + 1;
+			if (id >= GL.counter) {
+				GL.counter = id + 1;
+			}
+			return id;
+		},
+	},
 
 	// This is implemented as "glGetBufferSubData" in new emscripten versions.
 	// Since we have to support older (pre 2.0.17) emscripten versions, we add this wrapper function instead.
