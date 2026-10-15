@@ -175,6 +175,13 @@ IP::ResolverID IP::resolve_hostname_queue_item(const String &p_hostname, IP::Typ
 	} else {
 		resolver->queue[id].response = List<IPAddress>();
 		resolver->queue[id].status.set(IP::RESOLVER_STATUS_WAITING);
+		// The resolver thread starts with the first queued lookup. Most processes never queue one (the Web
+		// platform cannot resolve at all and its HTTP client never asks), and an idle thread is not free:
+		// on the Web every thread is a browser worker with its own JavaScript VM.
+		if (!resolver->thread.is_started()) {
+			resolver->thread_abort.clear();
+			resolver->thread.start(_IP_ResolverPrivate::_thread_function, resolver);
+		}
 		if (resolver->thread.is_started()) {
 			resolver->sem.post();
 		} else {
@@ -340,15 +347,14 @@ IP *IP::create() {
 IP::IP() {
 	singleton = this;
 	resolver = memnew(_IP_ResolverPrivate);
-
-	resolver->thread_abort.clear();
-	resolver->thread.start(_IP_ResolverPrivate::_thread_function, resolver);
 }
 
 IP::~IP() {
-	resolver->thread_abort.set();
-	resolver->sem.post();
-	resolver->thread.wait_to_finish();
+	if (resolver->thread.is_started()) {
+		resolver->thread_abort.set();
+		resolver->sem.post();
+		resolver->thread.wait_to_finish();
+	}
 
 	memdelete(resolver);
 }
