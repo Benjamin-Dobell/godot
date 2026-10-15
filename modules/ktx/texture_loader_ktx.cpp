@@ -261,23 +261,19 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 				/*case GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2:
 					format = Image::FORMAT_ETC2_RGB8A1;
 					break;*/
+				// OpenGL names LDR and HDR ASTC with the same internal format (HDR is a profile, not a
+				// format), so a KTX1 file cannot say it is HDR: read it as LDR, the common case.
 				case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR:
+				case GL_COMPRESSED_RGBA_ASTC_4x4_KHR:
 					format = Image::FORMAT_ASTC_4x4;
 					break;
-				case GL_COMPRESSED_RGBA_ASTC_4x4_KHR:
-					format = Image::FORMAT_ASTC_4x4_HDR;
-					break;
 				case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR:
+				case GL_COMPRESSED_RGBA_ASTC_6x6_KHR:
 					format = Image::FORMAT_ASTC_6x6;
 					break;
-				case GL_COMPRESSED_RGBA_ASTC_6x6_KHR:
-					format = Image::FORMAT_ASTC_6x6_HDR;
-					break;
 				case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR:
-					format = Image::FORMAT_ASTC_8x8;
-					break;
 				case GL_COMPRESSED_RGBA_ASTC_8x8_KHR:
-					format = Image::FORMAT_ASTC_8x8_HDR;
+					format = Image::FORMAT_ASTC_8x8;
 					break;
 				default:
 					ktxTexture_Destroy(ktx_texture);
@@ -487,22 +483,28 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 				/*case VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK:
 					format = Image::FORMAT_ETC2_RGB8A1;
 					break;*/
+				// UNORM and SRGB ASTC are both LDR (they differ only in sRGB decoding, which Image does not
+				// track); HDR ASTC is SFLOAT. Reading UNORM as HDR made renderers without HDR ASTC (WebGL)
+				// decompress every linear ASTC texture, including Basis files transcoded to ASTC, to RGBAH.
 				case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
+				case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
 					format = Image::FORMAT_ASTC_4x4;
 					break;
-				case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+				case VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK:
 					format = Image::FORMAT_ASTC_4x4_HDR;
 					break;
 				case VK_FORMAT_ASTC_6x6_SRGB_BLOCK:
+				case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:
 					format = Image::FORMAT_ASTC_6x6;
 					break;
-				case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:
+				case VK_FORMAT_ASTC_6x6_SFLOAT_BLOCK:
 					format = Image::FORMAT_ASTC_6x6_HDR;
 					break;
 				case VK_FORMAT_ASTC_8x8_SRGB_BLOCK:
+				case VK_FORMAT_ASTC_8x8_UNORM_BLOCK:
 					format = Image::FORMAT_ASTC_8x8;
 					break;
-				case VK_FORMAT_ASTC_8x8_UNORM_BLOCK:
+				case VK_FORMAT_ASTC_8x8_SFLOAT_BLOCK:
 					format = Image::FORMAT_ASTC_8x8_HDR;
 					break;
 				default:
