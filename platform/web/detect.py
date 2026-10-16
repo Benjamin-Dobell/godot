@@ -67,6 +67,12 @@ def get_opts():
             False,
         ),
         BoolVariable("wasm_simd", "Use WebAssembly SIMD to improve CPU performance", True),
+        BoolVariable(
+            "threads_pool_strict",
+            "Make an exhausted pthread pool a hard error instead of silently starting another Worker "
+            "(Emscripten PTHREAD_POOL_SIZE_STRICT=2). For a project that sizes emscriptenPoolSize to a proven maximum.",
+            False,
+        ),
     ]
 
 
@@ -268,6 +274,10 @@ def configure(env: "SConsEnvironment"):
         env.Append(LINKFLAGS=["-pthread"])
         env.Append(LINKFLAGS=[f"-sDEFAULT_PTHREAD_STACK_SIZE={env['default_pthread_stack_size']}KB"])
         env.Append(LINKFLAGS=["-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||8\""])
+        if env["threads_pool_strict"]:
+            # Without this, an exhausted pool quietly adds a Worker that cannot start until the main thread yields,
+            # which hangs the page if the main thread then waits for the new thread.
+            env.Append(LINKFLAGS=["-sPTHREAD_POOL_SIZE_STRICT=2"])
         env.Append(LINKFLAGS=["-sMAXIMUM_MEMORY=2048MB"])
 
     elif env["proxy_to_pthread"]:
