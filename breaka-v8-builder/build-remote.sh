@@ -37,7 +37,10 @@ Options:
   --source <dir>            Clean Godot source checkout with GodotJS at modules/GodotJS
                             (git archive of both; see README.md). Required.
   --out <dir>               Empty local artifact directory. Required.
-  --kind <template|editor>  What to build (default: template).
+  --kind <template|editor|native-release|native-debug>
+                            What to build (default: template). native-release is the dedicated
+                            server's executable: template_release with its symbol table kept and its
+                            DWARF in a separate .debugsymbols file (out: native-symbols/).
   --context <name>          kubectl context (default: $BREAKA_BUILD_KUBE_CONTEXT or breaka-ubuntu1).
   --namespace <name>        Namespace for the build pod (default: breaka-builds).
   --jobs <n>                SCons jobs (default: 4).
@@ -86,7 +89,7 @@ done
 
 [ -n "${build_source_dir}" ] || fail "--source is required"
 [ -n "${output_dir}" ] || [ "${print_manifest}" = true ] || fail "--out is required"
-case "${build_kind}" in template|editor) ;; *) fail "--kind must be template or editor" ;; esac
+case "${build_kind}" in template|editor|native-release|native-debug) ;; *) fail "--kind must be template, editor, native-release or native-debug" ;; esac
 for number in "${scons_jobs}" "${cpu_limit}" "${memory_gib}"; do
   case "${number}" in ''|*[!0-9]*) fail "--jobs, --cpu and --memory must be whole numbers" ;; esac
 done
@@ -282,6 +285,13 @@ if [ "${build_kind}" = "template" ]; then
   for template in linux_release.x86_64 linux_debug.x86_64; do
     [ -s "${output_dir}/templates/${template_version}/${template}" ] \
       || fail "Missing artifact: ${output_dir}/templates/${template_version}/${template}"
+  done
+elif [ "${build_kind}" = "native-release" ] || [ "${build_kind}" = "native-debug" ]; then
+  native_name="linux_release.x86_64"
+  [ "${build_kind}" = "native-debug" ] && native_name="linux_debug.x86_64"
+  for artifact in "${native_name}" "${native_name}.debugsymbols"; do
+    [ -s "${output_dir}/native-symbols/${artifact}" ] \
+      || fail "Missing artifact: ${output_dir}/native-symbols/${artifact}"
   done
 fi
 grep -qx '#define JSB_WITH_V8 1' "${output_dir}/BUILD-INFO" || fail "BUILD-INFO does not record a V8 build"
