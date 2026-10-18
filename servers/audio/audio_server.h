@@ -290,6 +290,11 @@ public:
 	// Expose all parameters.
 	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time = 0, float p_pitch_scale = 1, float p_highshelf_gain = 0, float p_attenuation_cutoff_hz = 0);
 	void stop_playback_stream(Ref<AudioStreamPlayback> p_playback);
+	// A stopped playback leaves the playback list in the mix step that fades it out, so while nothing is mixed (a Web
+	// page whose audio is suspended or interrupted) every stopped playback, and its decoder, stays alive. A driver
+	// whose mixing has stalled calls this instead, from the thread that mixes and holding the driver lock, once a stop
+	// can no longer be fading out audibly.
+	void remove_stopped_playbacks_while_not_mixing();
 
 	void set_playback_bus_exclusive(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volumes);
 	void set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes);

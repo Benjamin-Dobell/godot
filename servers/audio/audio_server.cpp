@@ -1126,6 +1126,16 @@ void AudioServer::stop_playback_stream(Ref<AudioStreamPlayback> p_playback) {
 	} while (!playback_node->state.compare_exchange_strong(old_state, new_state));
 }
 
+void AudioServer::remove_stopped_playbacks_while_not_mixing() {
+	// The same removal `_mix_step` makes for these states, without the fade a mix step would give them first.
+	for (AudioStreamPlaybackListNode *playback : playback_list) {
+		const AudioStreamPlaybackListNode::PlaybackState state = playback->state.load();
+		if (state == AudioStreamPlaybackListNode::FADE_OUT_TO_DELETION || state == AudioStreamPlaybackListNode::AWAITING_DELETION) {
+			_delete_stream_playback_list_node(playback);
+		}
+	}
+}
+
 void AudioServer::set_playback_bus_exclusive(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volumes) {
 	ERR_FAIL_COND(p_volumes.size() != AuSC::MAX_CHANNELS_PER_BUS);
 

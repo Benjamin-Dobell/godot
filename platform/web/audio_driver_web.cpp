@@ -35,6 +35,7 @@
 #include "core/config/engine.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/object/object.h"
+#include "core/os/os.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "servers/audio/audio_server.h"
 
@@ -398,6 +399,13 @@ void AudioDriverWorklet::_audio_thread_func(void *p_data) {
 	int rpos = 0;
 	int to_read = 0;
 	int32_t step = 0;
+	// While the page's audio is suspended or interrupted the processor takes no samples, so the ring stays full and
+	// nothing is mixed. Once no mix has happened for as long as the full ring takes to play, no stopped playback can
+	// still be fading out audibly; they are removed then, at most once per ring, as a mix step would remove them.
+	const int output_channels = driver->get_total_channels_by_speaker_mode(driver->get_speaker_mode());
+	const double ring_seconds = double(out_samples / output_channels) / driver->get_mix_rate();
+	const uint64_t ring_usec = uint64_t(ring_seconds * 1000000.0);
+	uint64_t stalled_removal_usec = 0;
 	// The buffers shared with the processor are not the driver's own: see `ring_create`.
 	godot_audio_worklet_ring_create(in_samples, out_samples);
 	while (!driver->quit) {
@@ -421,6 +429,14 @@ void AudioDriverWorklet::_audio_thread_func(void *p_data) {
 			wpos += to_write;
 			if (wpos >= out_samples) {
 				wpos -= out_samples;
+			}
+		} else if (driver->get_time_since_last_mix() >= ring_seconds) {
+			const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
+			if (now_usec - stalled_removal_usec >= ring_usec) {
+				stalled_removal_usec = now_usec;
+				driver->lock();
+				AudioServer::get_singleton()->remove_stopped_playbacks_while_not_mixing();
+				driver->unlock();
 			}
 		}
 		step = godot_audio_worklet_state_wait(STATE_PROCESS, step, 1);
