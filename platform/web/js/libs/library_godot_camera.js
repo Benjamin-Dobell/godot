@@ -411,8 +411,16 @@ function acquireBuffer() {
 	return bufferPool.pop();
 }
 
+function releaseBuffer(buffer) {
+	if (isCapturing && buffer && buffer.byteLength === currentBufferSize && bufferPool.length < POOL_SIZE) {
+		bufferPool.push(buffer);
+	}
+}
+
 // Process ImageBitmap using Canvas 2D (fallback method)
 function processImageBitmap(imageBitmap) {
+	let arrayBuffer = null;
+	let imageData = null;
 	try {
 		const frameWidth = imageBitmap.width;
 		const frameHeight = imageBitmap.height;
@@ -425,68 +433,74 @@ function processImageBitmap(imageBitmap) {
 			canvasContext = canvas.getContext('2d', { willReadFrequently: true });
 		}
 
-		canvasContext.drawImage(imageBitmap, 0, 0, width, height);
-		const imageData = canvasContext.getImageData(0, 0, width, height);
-
 		const requiredSize = width * height * 4;
 		ensureBufferPool(requiredSize);
 
-		const arrayBuffer = acquireBuffer();
+		arrayBuffer = acquireBuffer();
 		if (arrayBuffer === null) {
 			return null;
 		}
 
+		canvasContext.drawImage(imageBitmap, 0, 0, width, height);
+		imageData = canvasContext.getImageData(0, 0, width, height);
 		const poolBuffer = new Uint8Array(arrayBuffer);
 		poolBuffer.set(imageData.data);
-		// getImageData() allocates a frame-sized buffer on every call and only the collector
-		// can free it. This worker allocates nothing else, so it collects late: in Safari the
-		// dead frames reached 1.4 GB within 26 s of a 1280x720 camera opening. Detaching the
-		// buffer gives its storage back now.
-		if (typeof imageData.data.buffer.transfer === 'function') {
-			imageData.data.buffer.transfer(0);
-		}
 
 		return {
 			pixelData: poolBuffer,
 			width: width,
 			height: height,
 		};
+	} catch (error) {
+		releaseBuffer(arrayBuffer);
+		arrayBuffer = null;
+		throw error;
 	} finally {
-		imageBitmap.close();
+		try {
+			// Canvas readback allocates its own storage, including on failed copies.
+			if (imageData && typeof imageData.data.buffer.transfer === 'function') {
+				imageData.data.buffer.transfer(0);
+			}
+		} catch (error) {
+			releaseBuffer(arrayBuffer);
+			throw error;
+		} finally {
+			imageBitmap.close();
+		}
 	}
 }
 
 // Process VideoFrame using WebCodecs copyTo (most efficient)
 async function processVideoFrame(videoFrame) {
-	const visibleRect = videoFrame.visibleRect;
-	const copyRect = visibleRect && visibleRect.width > 0 && visibleRect.height > 0
-		? {
-			x: visibleRect.x,
-			y: visibleRect.y,
-			width: visibleRect.width,
-			height: visibleRect.height,
-		}
-		: {
-			x: 0,
-			y: 0,
-			width: videoFrame.displayWidth,
-			height: videoFrame.displayHeight,
-		};
-	const frameWidth = copyRect.width;
-	const frameHeight = copyRect.height;
-	const requiredSize = frameWidth * frameHeight * 4;
-
-	ensureBufferPool(requiredSize);
-
-	const arrayBuffer = acquireBuffer();
-	if (arrayBuffer === null) {
-		videoFrame.close();
-		return null;
-	}
-
-	const pixelBuffer = new Uint8Array(arrayBuffer);
-
+	let arrayBuffer = null;
 	try {
+		const visibleRect = videoFrame.visibleRect;
+		const copyRect = visibleRect && visibleRect.width > 0 && visibleRect.height > 0
+			? {
+				x: visibleRect.x,
+				y: visibleRect.y,
+				width: visibleRect.width,
+				height: visibleRect.height,
+			}
+			: {
+				x: 0,
+				y: 0,
+				width: videoFrame.displayWidth,
+				height: videoFrame.displayHeight,
+			};
+		const frameWidth = copyRect.width;
+		const frameHeight = copyRect.height;
+		const requiredSize = frameWidth * frameHeight * 4;
+
+		ensureBufferPool(requiredSize);
+
+		arrayBuffer = acquireBuffer();
+		if (arrayBuffer === null) {
+			return null;
+		}
+
+		const pixelBuffer = new Uint8Array(arrayBuffer);
+
 		await videoFrame.copyTo(pixelBuffer, {
 			rect: copyRect,
 			layout: [{ offset: 0, stride: frameWidth * 4 }],
@@ -500,10 +514,22 @@ async function processVideoFrame(videoFrame) {
 		};
 	} catch (e) {
 		// Return the buffer to the pool so it is not permanently lost on error.
-		bufferPool.push(arrayBuffer);
+		releaseBuffer(arrayBuffer);
 		throw e;
 	} finally {
 		videoFrame.close();
+	}
+}
+
+function sendFrameData(result, facingMode) {
+	try {
+		self.postMessage(
+			{ type: 'frameData', pixelData: result.pixelData, width: result.width, height: result.height, facingMode },
+			[result.pixelData.buffer]
+		);
+	} catch (error) {
+		releaseBuffer(result.pixelData.buffer);
+		throw error;
 	}
 }
 
@@ -526,9 +552,7 @@ self.onmessage = async function(event) {
 		break;
 
 	case 'returnBuffer':
-		if (data.buffer && data.buffer.byteLength === currentBufferSize) {
-			bufferPool.push(data.buffer);
-		}
+		releaseBuffer(data.buffer);
 		break;
 
 	case 'videoFrame':
@@ -544,9 +568,7 @@ self.onmessage = async function(event) {
 		}
 
 		if (!data.videoFrame) {
-			// As with the ImageBitmap path: an empty payload means this browser cannot
-			// deliver the frame to the worker at all, so retrying can never succeed.
-			// Report an error so the capture path falls back instead of spinning.
+			// Reject a missing payload so the main thread can select a fallback.
 			self.postMessage({ type: 'error', message: 'videoFrame message contained no VideoFrame' });
 			return;
 		}
@@ -557,16 +579,7 @@ self.onmessage = async function(event) {
 				self.postMessage({ type: 'frameSkipped', reason: 'bufferPoolEmpty' });
 				return;
 			}
-			self.postMessage(
-				{
-					type: 'frameData',
-					pixelData: result.pixelData,
-					width: result.width,
-					height: result.height,
-					facingMode: data.facingMode,
-				},
-				[result.pixelData.buffer]
-			);
+			sendFrameData(result, data.facingMode);
 		} catch (error) {
 			self.postMessage({
 				type: 'error',
@@ -588,10 +601,7 @@ self.onmessage = async function(event) {
 		}
 
 		if (!data.imageBitmap) {
-			// A frame message with no transferable payload means this browser cannot
-			// deliver ImageBitmaps to the worker at all (observed on iPadOS Safari), so
-			// retrying is futile. Report it as an error to trigger the main-thread
-			// Canvas 2D fallback, which does work there.
+			// Reject a missing payload so the main thread can select a fallback.
 			self.postMessage({ type: 'error', message: 'frame message contained no ImageBitmap' });
 			return;
 		}
@@ -602,16 +612,7 @@ self.onmessage = async function(event) {
 				self.postMessage({ type: 'frameSkipped', reason: 'bufferPoolEmpty' });
 				return;
 			}
-			self.postMessage(
-				{
-					type: 'frameData',
-					pixelData: result.pixelData,
-					width: result.width,
-					height: result.height,
-					facingMode: data.facingMode,
-				},
-				[result.pixelData.buffer]
-			);
+			sendFrameData(result, data.facingMode);
 		} catch (error) {
 			self.postMessage({
 				type: 'error',
@@ -709,27 +710,54 @@ self.onmessage = async function(event) {
 		 * @returns {void}
 		 */
 		handleWorkerFrameData: function (eventData, callback, context, worker) {
-			const { pixelData, width, height, facingMode } = eventData;
-
-			GodotCamera._heapCopyPixelData(pixelData);
-
-			GodotCamera.sendGetPixelDataCallback(
-				callback,
-				context,
-				GodotCamera._cachedDataPtr,
-				pixelData.length,
-				width,
-				height,
-				facingMode,
-				null
-			);
-
-			// Return used buffer to worker pool.
-			if (worker && pixelData.buffer.byteLength > 0) {
-				worker.postMessage(
-					{ type: 'returnBuffer', data: { buffer: pixelData.buffer } },
-					[pixelData.buffer]
+			// The worker is an opaque string to Closure. Keep its wire keys literal.
+			const pixelData = eventData['pixelData'];
+			try {
+				GodotCamera._heapCopyPixelData(pixelData);
+				GodotCamera.sendGetPixelDataCallback(
+					callback,
+					context,
+					GodotCamera._cachedDataPtr,
+					pixelData.length,
+					eventData['width'],
+					eventData['height'],
+					eventData['facingMode'],
+					null
 				);
+			} finally {
+				GodotCamera.returnWorkerFrameBuffer(eventData, worker);
+			}
+		},
+
+		returnWorkerFrameBuffer: function (eventData, worker) {
+			const pixelData = eventData['pixelData'];
+			if (pixelData && pixelData.buffer.byteLength > 0) {
+				try {
+					if (worker) {
+						worker.postMessage(
+							{ 'type': 'returnBuffer', 'data': { 'buffer': pixelData.buffer } },
+							[pixelData.buffer]
+						);
+						return;
+					}
+				} catch (error) {
+					GodotRuntime.print('Failed to return camera worker buffer:', error.message);
+				}
+				try {
+					GodotCamera.releaseImageDataStorage(pixelData);
+				} catch (error) {
+					GodotRuntime.print('Failed to release camera worker buffer:', error.message);
+				}
+			}
+		},
+
+		stopWorker: function (camera) {
+			const worker = camera.worker;
+			camera.worker = null;
+			if (worker) {
+				worker.onmessage = null;
+				worker.onerror = null;
+				worker.terminate();
 			}
 		},
 
@@ -1022,9 +1050,14 @@ self.onmessage = async function(event) {
 		 * @returns {void}
 		 */
 		setupWebCodecsWorkerCapture: function (camera, cameraId, callback, context, deniedCallback) {
+			camera.useWebCodecsWorker = true;
+			camera.useWebCodecs = false;
+			camera.useWorker = false;
 			const workerUrl = this.getWorkerBlobUrl();
 			if (!workerUrl) {
 				GodotRuntime.print('Failed to create worker, falling back to WebCodecs main thread');
+				camera.useWebCodecsWorker = false;
+				camera.useWebCodecs = true;
 				this.setupWebCodecsCapture(camera, cameraId, callback, context, deniedCallback);
 				return;
 			}
@@ -1033,6 +1066,8 @@ self.onmessage = async function(event) {
 				camera.worker = new Worker(workerUrl);
 			} catch (e) {
 				GodotRuntime.print('Failed to create worker:', e.message);
+				camera.useWebCodecsWorker = false;
+				camera.useWebCodecs = true;
 				this.setupWebCodecsCapture(camera, cameraId, callback, context, deniedCallback);
 				return;
 			}
@@ -1042,17 +1077,27 @@ self.onmessage = async function(event) {
 			camera.trackProcessor = new MediaStreamTrackProcessor({ track: videoTrack });
 			camera.frameReader = camera.trackProcessor.readable.getReader();
 			camera.workerFrameInFlight = false;
+			const worker = camera.worker;
+			const frameReader = camera.frameReader;
+			const isCurrent = () => GodotCamera.cameras.get(cameraId) === camera
+				&& camera.worker === worker && camera.useWebCodecsWorker;
 
 			// Handle messages from worker
-			camera.worker.onmessage = (event) => {
-				const { type } = event.data;
+			worker.onmessage = (event) => {
+				const type = event.data['type'];
+				if (!isCurrent()) {
+					GodotCamera.returnWorkerFrameBuffer(event.data, worker);
+					return;
+				}
 
 				switch (type) {
 				case 'frameData':
 					try {
-						GodotCamera.handleWorkerFrameData(event.data, callback, context, camera.worker);
+						GodotCamera.handleWorkerFrameData(event.data, callback, context, worker);
 					} finally {
-						camera.workerFrameInFlight = false;
+						if (isCurrent()) {
+							camera.workerFrameInFlight = false;
+						}
 					}
 					break;
 
@@ -1064,7 +1109,7 @@ self.onmessage = async function(event) {
 					break;
 
 				case 'error':
-					GodotRuntime.print('Worker error:', event.data.message);
+					GodotRuntime.print('Worker error:', event.data['message']);
 					camera.workerFrameInFlight = false;
 					// Fall back to Worker Canvas 2D on error
 					camera.useWebCodecsWorker = false;
@@ -1083,7 +1128,10 @@ self.onmessage = async function(event) {
 				}
 			};
 
-			camera.worker.onerror = (error) => {
+			worker.onerror = (error) => {
+				if (!isCurrent()) {
+					return;
+				}
 				GodotRuntime.print('Worker error event:', error.message);
 				camera.workerFrameInFlight = false;
 				camera.useWebCodecsWorker = false;
@@ -1092,19 +1140,16 @@ self.onmessage = async function(event) {
 					camera.frameReader = null;
 				}
 				camera.trackProcessor = null;
-				if (camera.worker) {
-					camera.worker.terminate();
-					camera.worker = null;
-				}
+				GodotCamera.stopWorker(camera);
 				// Fall back to WebCodecs main thread
 				camera.useWebCodecs = true;
 				GodotCamera.setupWebCodecsCapture(camera, cameraId, callback, context, deniedCallback);
 			};
 
 			// Initialize the worker
-			camera.worker.postMessage({
-				type: 'init',
-				data: { width: camera.video.videoWidth || 640, height: camera.video.videoHeight || 480 },
+			worker.postMessage({
+				'type': 'init',
+				'data': { 'width': camera.video.videoWidth || 640, 'height': camera.video.videoHeight || 480 },
 			});
 
 			// Start the frame reading loop
@@ -1113,13 +1158,17 @@ self.onmessage = async function(event) {
 				try {
 					while (true) {
 						const currentCamera = cameras.get(cameraId);
-						if (!currentCamera || !currentCamera.useWebCodecsWorker || !currentCamera.worker) {
+						if (!isCurrent() || camera.frameReader !== frameReader) {
 							break;
 						}
 
 						// eslint-disable-next-line no-await-in-loop
-						const { done, value: videoFrame } = await currentCamera.frameReader.read();
+						const { done, value: videoFrame } = await frameReader.read();
 						if (done) {
+							break;
+						}
+						if (!isCurrent() || camera.frameReader !== frameReader) {
+							videoFrame.close();
 							break;
 						}
 
@@ -1131,12 +1180,12 @@ self.onmessage = async function(event) {
 
 						// Transfer VideoFrame to worker
 						try {
-							currentCamera.worker.postMessage(
+							worker.postMessage(
 								{
-									type: 'videoFrame',
-									data: {
-										videoFrame,
-										facingMode: currentCamera.facingMode,
+									'type': 'videoFrame',
+									'data': {
+										'videoFrame': videoFrame,
+										'facingMode': currentCamera.facingMode,
 									},
 								},
 								[videoFrame]
@@ -1150,7 +1199,7 @@ self.onmessage = async function(event) {
 				} catch (error) {
 					GodotRuntime.print('WebCodecs Worker error, falling back:', error.message);
 					const currentCamera = cameras.get(cameraId);
-					if (currentCamera && currentCamera.useWebCodecsWorker) {
+					if (isCurrent() && camera.frameReader === frameReader) {
 						currentCamera.workerFrameInFlight = false;
 						currentCamera.useWebCodecsWorker = false;
 						if (currentCamera.frameReader) {
@@ -1309,34 +1358,48 @@ self.onmessage = async function(event) {
 		 * @returns {void}
 		 */
 		setupCanvas2DWorkerCapture: function (camera, cameraId, callback, context, deniedCallback) {
-			const workerUrl = this.getWorkerBlobUrl();
-			if (!workerUrl) {
-				GodotRuntime.print('Failed to create worker, falling back to main thread Canvas 2D');
-				camera.useWorker = false;
-				this.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
-				return;
-			}
-
-			try {
-				camera.worker = new Worker(workerUrl);
-			} catch (e) {
-				GodotRuntime.print('Failed to create worker:', e.message);
-				camera.useWorker = false;
-				this.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
-				return;
+			camera.useWebCodecsWorker = false;
+			camera.useWebCodecs = false;
+			camera.useWorker = true;
+			// A processing error can fall back on the same worker: its script supports both paths.
+			if (!camera.worker) {
+				const workerUrl = this.getWorkerBlobUrl();
+				if (!workerUrl) {
+					GodotRuntime.print('Failed to create worker, falling back to main thread Canvas 2D');
+					camera.useWorker = false;
+					this.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
+					return;
+				}
+				try {
+					camera.worker = new Worker(workerUrl);
+				} catch (e) {
+					GodotRuntime.print('Failed to create worker:', e.message);
+					camera.useWorker = false;
+					this.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
+					return;
+				}
 			}
 			camera.workerFrameInFlight = false;
+			const worker = camera.worker;
+			const isCurrent = () => GodotCamera.cameras.get(cameraId) === camera
+				&& camera.worker === worker && camera.useWorker;
 
 			// Handle messages from worker.
-			camera.worker.onmessage = (event) => {
-				const { type } = event.data;
+			worker.onmessage = (event) => {
+				const type = event.data['type'];
+				if (!isCurrent()) {
+					GodotCamera.returnWorkerFrameBuffer(event.data, worker);
+					return;
+				}
 
 				switch (type) {
 				case 'frameData':
 					try {
-						GodotCamera.handleWorkerFrameData(event.data, callback, context, camera.worker);
+						GodotCamera.handleWorkerFrameData(event.data, callback, context, worker);
 					} finally {
-						camera.workerFrameInFlight = false;
+						if (isCurrent()) {
+							camera.workerFrameInFlight = false;
+						}
 					}
 					break;
 
@@ -1348,14 +1411,11 @@ self.onmessage = async function(event) {
 					break;
 
 				case 'error':
-					GodotRuntime.print('Worker error:', event.data.message);
+					GodotRuntime.print('Worker error:', event.data['message']);
 					camera.workerFrameInFlight = false;
 					// Fall back to main thread on error.
 					camera.useWorker = false;
-					if (camera.worker) {
-						camera.worker.terminate();
-						camera.worker = null;
-					}
+					GodotCamera.stopWorker(camera);
 					GodotCamera.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
 					break;
 
@@ -1364,28 +1424,28 @@ self.onmessage = async function(event) {
 				}
 			};
 
-			camera.worker.onerror = (error) => {
+			worker.onerror = (error) => {
+				if (!isCurrent()) {
+					return;
+				}
 				GodotRuntime.print('Worker error event:', error.message);
 				camera.workerFrameInFlight = false;
 				camera.useWorker = false;
-				if (camera.worker) {
-					camera.worker.terminate();
-					camera.worker = null;
-				}
+				GodotCamera.stopWorker(camera);
 				GodotCamera.setupCanvas2DCapture(camera, cameraId, callback, context, deniedCallback);
 			};
 
 			// Initialize the worker with default dimensions (will be updated per frame).
-			camera.worker.postMessage({
-				type: 'init',
-				data: { width: camera.video.videoWidth || 640, height: camera.video.videoHeight || 480 },
+			worker.postMessage({
+				'type': 'init',
+				'data': { 'width': camera.video.videoWidth || 640, 'height': camera.video.videoHeight || 480 },
 			});
 
 			// Start the frame capture loop.
 			const captureFrame = () => {
 				const cameras = GodotCamera.cameras;
 				const currentCamera = cameras.get(cameraId);
-				if (!currentCamera || !currentCamera.useWorker || !currentCamera.worker) {
+				if (!isCurrent()) {
 					return;
 				}
 
@@ -1404,21 +1464,18 @@ self.onmessage = async function(event) {
 							// Create ImageBitmap from video (can be transferred to worker).
 							createImageBitmap(video).then((imageBitmap) => {
 								const cam = cameras.get(cameraId);
-								if (!cam || !cam.useWorker || !cam.worker) {
-									if (cam) {
-										cam.workerFrameInFlight = false;
-									}
+								if (!isCurrent()) {
 									imageBitmap.close();
 									return;
 								}
 
 								try {
-									cam.worker.postMessage(
+									worker.postMessage(
 										{
-											type: 'frame',
-											data: {
-												imageBitmap,
-												facingMode: cam.facingMode,
+											'type': 'frame',
+											'data': {
+												'imageBitmap': imageBitmap,
+												'facingMode': cam.facingMode,
 											},
 										},
 										[imageBitmap]
@@ -1430,7 +1487,7 @@ self.onmessage = async function(event) {
 								}
 							}).catch((e) => {
 								const cam = cameras.get(cameraId);
-								if (cam) {
+								if (isCurrent()) {
 									cam.workerFrameInFlight = false;
 								}
 								GodotRuntime.print('createImageBitmap error:', e.message);
@@ -1463,11 +1520,7 @@ self.onmessage = async function(event) {
 		cleanupCamera: function (camera) {
 			camera.workerFrameInFlight = false;
 			// Clean up Web Worker resources.
-			if (camera.worker) {
-				camera.worker.postMessage({ type: 'stop' });
-				camera.worker.terminate();
-				camera.worker = null;
-			}
+			GodotCamera.stopWorker(camera);
 
 			// Clean up WebCodecs resources.
 			if (camera.frameReader) {
