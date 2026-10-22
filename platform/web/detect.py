@@ -8,6 +8,7 @@ from emscripten_helpers import (
     add_js_libraries,
     add_js_post,
     add_js_pre,
+    configure_binaryen_toolchain,
     create_engine_file,
     create_template_zip,
     get_template_zip_path,
@@ -56,6 +57,13 @@ def get_opts():
             "dlink_enabled", "Enable WebAssembly dynamic linking (GDExtension support). Produces bigger binaries", False
         ),
         BoolVariable("use_closure_compiler", "Use closure compiler to minimize JavaScript code", False),
+        ("binaryen_root", "Explicit Binaryen SDK root (contains bin/wasm-opt)", ""),
+        ("binaryen_manifest_sha256", "SHA-256 of the Binaryen breaka-toolchain.json package manifest", ""),
+        BoolVariable(
+            "lazy_function_table",
+            "Populate dynamically linked Wasm function tables on demand (requires pinned SDK and Binaryen pass)",
+            False,
+        ),
         BoolVariable(
             "proxy_to_pthread",
             "Use Emscripten PROXY_TO_PTHREAD option to run the main application code to a separate thread",
@@ -132,9 +140,26 @@ def configure(env: "SConsEnvironment"):
         print_error("Godot with dlink+threads requires Emscripten 6.0.12+. Detected: {}.{}.{}".format(*cc_semver))
         sys.exit(255)
 
+    if env["lazy_function_table"]:
+        if not env["dlink_enabled"] or env["arch"] != "wasm32":
+            print_error("lazy_function_table requires dlink_enabled=yes and arch=wasm32.")
+            sys.exit(255)
+        if cc_semver != (4, 0, 19):
+            print_error("lazy_function_table requires the audited Emscripten 4.0.19 toolchain.")
+            sys.exit(255)
+        if not env["binaryen_root"]:
+            print_error("lazy_function_table requires binaryen_root and binaryen_manifest_sha256.")
+            sys.exit(255)
+
     env.Append(LIBEMITTER=[library_emitter])
 
     env["EXPORTED_FUNCTIONS"] = ["_main"]
+    if env["lazy_function_table"]:
+        env["EXPORTED_FUNCTIONS"] += [
+            "___breaka_lazy_allocate_bitmap",
+            "___breaka_lazy_bitmap_bits",
+            "___breaka_lazy_ensure",
+        ]
     env["EXPORTED_RUNTIME_METHODS"] = []
 
     # Validate arch.
@@ -177,6 +202,13 @@ def configure(env: "SConsEnvironment"):
 
     ## Copy env variables.
     env["ENV"] = os.environ
+    try:
+        env["BINARYEN_TOOLCHAIN_INPUTS"] = configure_binaryen_toolchain(
+            env, env["binaryen_root"], env["binaryen_manifest_sha256"]
+        )
+    except RuntimeError as error:
+        print_error(str(error))
+        sys.exit(255)
 
     # LTO
     if env["lto"] == "auto":  # Enable LTO for production.

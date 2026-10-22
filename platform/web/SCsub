@@ -66,6 +66,13 @@ if env["javascript_eval"]:
 if env["target"] == "editor":
     sys_env.AddJSLibraries(["js/libs/library_godot_editor_debugger.js"])
 
+if env["lazy_function_table"]:
+    # Overrides Emscripten internals, so this must be the final JS library.
+    sys_env.AddJSLibraries(["js/libs/library_godot_lazy_table.js"])
+    # The final registered Binaryen pass adds these imports after JS generation.
+    # Retain their imports explicitly even when the original Wasm did not use them.
+    sys_env.Append(LINKFLAGS=["-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=['__breaka_lazy_register','__breaka_lazy_fill']"])
+
 for lib in sys_env["JS_LIBS"]:
     sys_env.Append(LINKFLAGS=["--js-library", lib.abspath])
 for js in sys_env["JS_PRE"]:
@@ -110,15 +117,35 @@ if env["dlink_enabled"]:
     sys_env.Append(LINKFLAGS=["-fwasm-exceptions"])
 
     # The main emscripten runtime, with exported standard libraries.
-    sys = sys_env.add_program(build_targets, ["web_runtime.cpp"])
+    if env["lazy_function_table"]:
+        sys_env.Append(LINKFLAGS=["-sLAZY_FUNCTION_TABLE=main"])
+        env.Append(LINKFLAGS=["-sLAZY_FUNCTION_TABLE=side"])
+
+    runtime_files = ["web_runtime.cpp"]
+    if env["lazy_function_table"]:
+        runtime_files.append("lazy_function_table.cpp")
+    sys = sys_env.add_program(build_targets, runtime_files)
 
     # The side library, containing all Godot code.
     wasm = env.add_program("#bin/godot.side${PROGSUFFIX}.wasm", web_files)
     build = sys + [wasm[0]]
+
+    # Keep the expensive C++ object cache shared between modes, but never reuse
+    # a transformed binary as eager input (or vice versa) when toggling modes.
+    lazy_table_mode = env.Value(bool(env["lazy_function_table"]))
+    sys_env.Depends(sys[0], lazy_table_mode)
+    env.Depends(wasm[0], lazy_table_mode)
+
+    # Mode and selected SDK/tool content are part of both link signatures.
+    # The registered pass executes inside emcc; packaging has no Wasm post-action.
+    sys_env.Depends(sys[0], env["BINARYEN_TOOLCHAIN_INPUTS"])
+    env.Depends(wasm[0], env["BINARYEN_TOOLCHAIN_INPUTS"])
+
 else:
     # We use IDBFS. Since Emscripten 1.39.1 it needs to be linked explicitly.
     sys_env.Append(LIBS=["idbfs.js"])
     build = sys_env.add_program(build_targets, web_files + ["web_runtime.cpp"])
+    sys_env.Depends(build[0], env["BINARYEN_TOOLCHAIN_INPUTS"])
 
 sys_env.Depends(build[0], sys_env["JS_LIBS"])
 sys_env.Depends(build[0], sys_env["JS_PRE"])

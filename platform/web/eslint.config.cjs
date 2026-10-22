@@ -33,6 +33,7 @@ const emscriptenGlobals = {
 	'callUserCallback': true,
 	'addOnPostRun': true,
 	'getValue': true,
+	'getWasmTableEntry': true,
 	'lengthBytesUTF8': true,
 	'mergeInto': true,
 	'runtimeKeepalivePop': true,
@@ -213,6 +214,9 @@ module.exports = [
 			'**/eslint.config.cjs',
 			'**/.eslintrc*.js',
 			'**/*.externs.js',
+			// This pinned Emscripten library contains #if and {{{ }}} templates.
+			// Its emitted JavaScript is compiled and run by the lazy-table integration tests.
+			'**/js/libs/library_godot_lazy_table.js',
 		],
 	},
 ];

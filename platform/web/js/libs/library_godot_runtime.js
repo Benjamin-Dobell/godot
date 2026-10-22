@@ -29,12 +29,13 @@
 /**************************************************************************/
 
 const GodotRuntime = {
+	$GodotRuntime__deps: ['$getWasmTableEntry'],
 	$GodotRuntime: {
 		/*
 		 * Functions
 		 */
 		get_func: function (ptr) {
-			return wasmTable.get(ptr);
+			return getWasmTableEntry(ptr);
 		},
 
 		/*

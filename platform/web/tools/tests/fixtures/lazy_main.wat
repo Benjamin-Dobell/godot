@@ -1,0 +1,17 @@
+(module
+  (type $unary (func (param i32) (result i32)))
+  (import "env" "increment" (func $increment (type $unary)))
+  (import "env" "memory" (memory 1))
+  (table 3 funcref)
+  (func $target (type $unary) (local.get 0) (i32.const 11) (i32.add))
+  (func $other (type $unary) (local.get 0) (call $increment))
+  (func $indirect (param $argument i32) (param $pointer i32) (result i32)
+    (local.get $argument) (local.get $pointer) (call_indirect (type $unary)))
+  (func $start
+    (i32.const 68) (i32.const 4) (call $target) (i32.store))
+  (start $start)
+  (elem (i32.const 1) $target $other)
+  (export "target" (func $target))
+  (export "indirect" (func $indirect))
+  (export "table" (table 0))
+)
