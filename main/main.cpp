@@ -86,6 +86,10 @@
 #include "modules/register_module_types.h"
 #include "platform/register_platform_apis.h"
 
+#ifdef WEB_ENABLED
+#include "platform/web/main_pack_path.h"
+#endif
+
 // 2D
 #ifndef NAVIGATION_2D_DISABLED
 #include "servers/navigation_2d/navigation_server_2d.h"
@@ -2084,6 +2088,21 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		}
 	}
 #endif // defined(DEBUG_ENABLED) || defined (TOOLS_ENABLED)
+
+#ifdef WEB_ENABLED
+	if (!main_pack.is_empty()) {
+		PackedData *pack_registry = PackedData::get_singleton();
+		const bool packed_match = pack_registry && !pack_registry->is_disabled() && pack_registry->has_path(main_pack);
+		String resolved_main_pack;
+		if (WebMainPackPath::resolve(main_pack, packed_match, []() { return OS::get_singleton()->get_cwd(); }, resolved_main_pack) != OK) {
+			OS::get_singleton()->printerr("Cannot resolve Web main pack '%s': the current directory is not an absolute filesystem path.\n", main_pack.utf8().get_data());
+			goto error;
+		}
+		// PackedData retains this locator and reopens it for every member. Freeze
+		// it after --path parsing, before initializing the task pool.
+		main_pack = resolved_main_pack;
+	}
+#endif
 
 	OS::get_singleton()->_in_editor = editor;
 	if (globals->setup(project_path, main_pack, false, editor) == OK) {
