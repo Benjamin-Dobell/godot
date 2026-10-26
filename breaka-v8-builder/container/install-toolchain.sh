@@ -41,4 +41,5 @@ apt-get install -y --no-install-recommends \
   python3-pip \
   unzip \
   zip
-python3 -m pip install --no-cache-dir scons==4.10.1
+# Godot's godot-deps action installs zstandard for Python versions before 3.14.
+python3 -m pip install --no-cache-dir scons==4.10.1 zstandard

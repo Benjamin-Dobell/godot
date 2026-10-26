@@ -21,6 +21,7 @@ from pathlib import Path
 ROLES = ("emcc", "em++", "emar", "emranlib")
 # These are the audited 6.0.12 sources, including every overridden cleanup API.
 SDK_HASHES = {
+    "tools/emscripten.py": "3e1269d89b0435a935a031ac473b3a69597b2272bcd90826150b9703e54532b7",
     "tools/system_libs.py": "90039c40ebf3bf222a26f4f737c3ba97625b6849682df6f90fd1ee9e1bf68050",
     "emcc.py": "5ccd3b66c9433389b0338706182197340bfdf241777cc8985821e7d150818e46",
     "em++.py": "cc8a07455816f0091661051e74164718aa62eec98645af7dfae358af0e289921",
@@ -174,12 +175,20 @@ def run_compiler(sdk_root, bundle_root, role, arguments):
         in_owned_scratch = resolved == scratch or scratch in resolved.parents
         # Audited filelock.py releases flock before closing it. Keeping these
         # exact lock pathnames does not prevent the real unlock/close operations.
-        cache_lock = resolved in (cache_root / "cache.lock", cache_root / "symbol_lists.lock")
+        cache_lock = resolved in (
+            cache_root / "cache.lock",
+            cache_root / "symbol_lists.lock",
+            cache_root / "js_output.lock",
+        )
         symbol_lock = (
             resolved.parent == cache_root / "symbol_lists"
             and re.fullmatch(r"[0-9a-f]{40}\.json\.lock", resolved.name) is not None
         )
-        known_lock = operation == "os.unlink" and (cache_lock or symbol_lock)
+        javascript_lock = (
+            resolved.parent == cache_root / "js_output"
+            and re.fullmatch(r"[0-9a-f]{40}\.js\.lock", resolved.name) is not None
+        )
+        known_lock = operation == "os.unlink" and (cache_lock or symbol_lock or javascript_lock)
         # SDK 6 system_libs.Library.do_build keeps objects under cache/build
         # instead of the per-command temporary directory. Its non-Ninja branch
         # requests removal of the completed *-tmp directory. Retain that exact
