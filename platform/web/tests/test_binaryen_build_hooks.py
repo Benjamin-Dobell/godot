@@ -106,7 +106,7 @@ class SDKFixture:
         payloads = {"sdk/src/lib/" + name: text.encode() for name, text in LIBRARIES.items()}
         payloads.update({"sdk/" + name: text.encode() for name, text in DRIVER.items()})
         payloads.update({
-            "sdk/emscripten-version.txt": b"4.0.19\n",
+            "sdk/emscripten-version.txt": b'"6.0.12"\n',
             "sdk/emcc": b"compiler placeholder; never executed\n",
             "binaryen/breaka-toolchain.json": self.manifest_bytes,
         })
@@ -156,7 +156,7 @@ class SDKFixture:
 def capability(command, **kwargs):
     argument = command[-1]
     if argument == "--version":
-        return SimpleNamespace(stdout="wasm-opt version 124\n", stderr="")
+        return SimpleNamespace(stdout="wasm-opt version 133\n", stderr="")
     if argument == "--help":
         return SimpleNamespace(stdout="  --breaka-lazy-table  guarded function tables\n", stderr="")
     raise AssertionError("Unexpected subprocess query: " + repr(command))
@@ -292,7 +292,7 @@ class BinaryenToolchainTests(unittest.TestCase):
         digest = hashlib.sha256(TOOL_BYTES).hexdigest()
         documents = (
             b'{"version":1,"version":1,"files":{}}',
-            ('{"version":1,"files":{"%s":"%s","%s":"%s"}}' % (TOOL_RELATIVE, digest, TOOL_RELATIVE, digest)).encode(),
+            (f'{{"version":1,"files":{{"{TOOL_RELATIVE}":"{digest}","{TOOL_RELATIVE}":"{digest}"}}}}').encode(),
             b'{"version":1,"files":',
             b"\xff",
             b"null",
@@ -379,8 +379,8 @@ class BinaryenToolchainTests(unittest.TestCase):
     def test_binaryen_version_and_exact_registered_pass_are_required(self):
         outputs = [
             {"--version": "wasm-opt version 123", "--help": "  --breaka-lazy-table"},
-            {"--version": "wasm-opt version 124", "--help": "  --breaka-lazy-table-other"},
-            {"--version": "wasm-opt version 124", "--help": "unsupported --breaka-lazy-table"},
+            {"--version": "wasm-opt version 133", "--help": "  --breaka-lazy-table-other"},
+            {"--version": "wasm-opt version 133", "--help": "unsupported --breaka-lazy-table"},
         ]
         fixture = SDKFixture()
         for output in outputs:
@@ -409,7 +409,9 @@ class BinaryenToolchainTests(unittest.TestCase):
             ({"sdk/src/lib/libcore.js": b"changed library\n"}, "audited Emscripten"),
             ({"sdk/tools/link.py": b"changed driver\n"}, "driver source differs"),
             ({"sdk/src/settings.js": b"changed setting\n"}, "driver source differs"),
-            ({"sdk/emscripten-version.txt": b"4.0.20\n"}, "requires Emscripten 4.0.19"),
+            ({"sdk/emscripten-version.txt": b'"6.0.13"\n'}, "requires Emscripten 6.0.12"),
+            ({"sdk/emscripten-version.txt": b"6.0.12\n"}, "Cannot read pinned Emscripten version"),
+            ({"sdk/emscripten-version.txt": b'"4.0.19"\n'}, "requires Emscripten 6.0.12"),
         ]
         for overrides, message in mutations:
             fixture = SDKFixture(overrides)
@@ -445,8 +447,8 @@ class BinaryenToolchainTests(unittest.TestCase):
             ):
                 HELPERS.validate_lazy_table_toolchain(str(fixture.sdk / "emcc"))
 
-    def test_git_sdk_version_is_supported(self):
-        fixture = SDKFixture({"sdk/emscripten-version.txt": b"4.0.19-git\n"})
+    def test_json_sdk_version_is_supported(self):
+        fixture = SDKFixture({"sdk/emscripten-version.txt": b'"6.0.12"\n'})
         with fixture.pins():
             self.assertEqual(HELPERS.validate_lazy_table_toolchain(str(fixture.sdk / "emcc")), fixture.inputs())
 

@@ -526,4 +526,6 @@
 
 # Breaka fork additions
 
-/breaka-v8-builder/                           @Benjamin-Dobell
+/breaka-v8-builder/                           @Benjamin-Dobell @godotengine/buildsystem
+/platform/web/tests/                         @godotengine/web @godotengine/tests
+/platform/web/tests/**/*.py                   @godotengine/web @godotengine/tests @godotengine/buildsystem

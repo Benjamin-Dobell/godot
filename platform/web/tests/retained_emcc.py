@@ -19,24 +19,25 @@ import uuid
 from pathlib import Path
 
 ROLES = ("emcc", "em++", "emar", "emranlib")
-# These are the audited 4.0.19 sources, including every overridden cleanup API.
+# These are the audited 6.0.12 sources, including every overridden cleanup API.
 SDK_HASHES = {
-    "emcc.py": "c7dcb1d05a3eac05269a9db175d3adfa1cb30ae427bf7fb7889cc7cf4203afcd",
-    "em++.py": "e71423cc294141b49ef763e9d581232315dd5568ae75e595441072861574645b",
-    "emar.py": "9ba9714f04b1448a355c9fd2f3d0e5a1e6a3d40bd5a59056845b147f24f3afd7",
-    "emranlib.py": "896336b6ab18f39c2f0674f953b2ec8aa9d3e7118819133540e2d4e5e9613500",
-    "tools/shared.py": "4ec393538070c16784e484b6e45479f36f8566f855faba206d11eaa9bce3c2e8",
-    "tools/tempfiles.py": "a542ddbf6412512f9de275b049035edb7f6c787cd756d9ca66cc073f32be0e79",
-    "tools/utils.py": "e35a669cb2d6b147d6ff1ba775b26e9e80f3b640f67517a20e651e876324857b",
-    "tools/config.py": "bbae1a38c95b256a20773d0a310276b69672085d9e38b5ceaad650a8180ad9f9",
-    "tools/cache.py": "bd5fb47d69dc787f44f0ad0771e5b7b7097f01f4d4181ed66b306b82493fe66c",
+    "tools/system_libs.py": "90039c40ebf3bf222a26f4f737c3ba97625b6849682df6f90fd1ee9e1bf68050",
+    "emcc.py": "5ccd3b66c9433389b0338706182197340bfdf241777cc8985821e7d150818e46",
+    "em++.py": "cc8a07455816f0091661051e74164718aa62eec98645af7dfae358af0e289921",
+    "emar.py": "59737bfe4477d2af383ed6e864d3803094ef8856b1b4272a10b0b2667ab52a08",
+    "emranlib.py": "5fb6d51a64c7c47fbc1dac6a7fe507ecb2a6abf8893a94bb948a7ade595b96d7",
+    "tools/shared.py": "049b1b670be3267af9ab4615576ccdfe6e79c324d6d96d0132f4424ce90b6737",
+    "tools/tempfiles.py": "ab809e34e0cb4ba9d88c8ed6974f9bc7961c5aa6db8bfb25f7852ad3002e196d",
+    "tools/utils.py": "4283c38eb5045b13660204926aea00d29e709d29875d9d3b50e413652283cdf9",
+    "tools/config.py": "bf4ce2ded4889be895984b8038ffe3dedbeaf23d641d88c8b0504bc16ef66c87",
+    "tools/cache.py": "fefdfe7baa5555d577275df2d6956b71d4a276763d5cc679701d92ac4bb2bcad",
     "tools/filelock.py": "024d4ee13c58df51d20d9fdc4efca13a9114f9f15ff77dcccc5ad7b686032127",
-    "tools/link.py": "a6b6dc029ae8de6f06b8fa912ad08cca08a15da0424aa2b3afbfe567f10352bd",
-    "tools/building.py": "9b35e0c212f0be826e32972a122c82515122d2aa991d248ad5737d429bfa393f",
-    "src/lib/libdylink.js": "b027bf4d902510b4fe2a9533f8ce550a411cb631c499239e63a1a8f9e91b0ec8",
-    "src/lib/libaddfunction.js": "0395a4ab5b9d4983846842189bc868aaf8bfe41efc873b98a5866620d5e85951",
-    "src/lib/libcore.js": "35be46812356a76169be47ed33882903de4fdbc91799aad8e4f46905891a08fb",
-    "src/lib/libpthread.js": "153c40ebaa043a4a1c4583605c79bbca0c770ac1f3625bb3fa6312e1b756bb66",
+    "tools/link.py": "c66a886b1fba2ed583e1a355208a6e36af9989534d8ae1ae0f0536fc5834ae14",
+    "tools/building.py": "3b4371b619b1ba2f797db5b86e7007080af5fc2e63256caab0a32cedb5394e4f",
+    "src/lib/libdylink.js": "13c0b7f50028f6dd96d6a73fa236a613401cf0f670cdf65b501a8c790e6fbfd2",
+    "src/lib/libaddfunction.js": "56e587c41a15a2705994e9bfd867bcb48a2d9fda50d177ad206f70525975ebc1",
+    "src/lib/libcore.js": "31275fdc42ba8a322ed91ada33d3c17cd449c2e9011dd9c9091ef5039d6fce86",
+    "src/lib/libpthread.js": "de9c71c105acf52d2f2f31a9659ae8071454815d47b6110403fb345732eb475a",
 }
 
 
@@ -58,9 +59,9 @@ def existing_directory(value):
 def sdk_sources(sdk_root):
     sdk = existing_directory(sdk_root)
     version_file = sdk / "emscripten-version.txt"
-    version = version_file.read_text().strip()
-    if version not in ("4.0.19", "4.0.19-git"):
-        raise ValueError("retained compiler requires audited Emscripten 4.0.19")
+    version = json.loads(version_file.read_text())
+    if version != "6.0.12":
+        raise ValueError("retained compiler requires audited Emscripten 6.0.12")
     sources = {str(version_file): digest(version_file)}
     for relative, expected in SDK_HASHES.items():
         path = sdk / relative
@@ -179,7 +180,26 @@ def run_compiler(sdk_root, bundle_root, role, arguments):
             and re.fullmatch(r"[0-9a-f]{40}\.json\.lock", resolved.name) is not None
         )
         known_lock = operation == "os.unlink" and (cache_lock or symbol_lock)
-        allowed = in_owned_scratch or known_lock
+        # SDK 6 system_libs.Library.do_build keeps objects under cache/build
+        # instead of the per-command temporary directory. Its non-Ninja branch
+        # requests removal of the completed *-tmp directory. Retain that exact
+        # class of SDK-owned build directory too; never execute the removal.
+        system_library_build = (
+            operation == "tools.utils.delete_dir"
+            and (cache_root / "build") in resolved.parents
+            and resolved.name.endswith("-tmp")
+            and resolved.is_dir()
+        )
+        # create_lib_emar unconditionally removes its destination before ar.
+        # A missing cache archive needs no deletion; refuse to replace an
+        # existing one so retained evidence cannot be overwritten unnoticed.
+        missing_library_archive = (
+            operation == "tools.utils.delete_file"
+            and (cache_root / "sysroot" / "lib") in resolved.parents
+            and resolved.suffix == ".a"
+            and not os.path.lexists(requested)
+        )
+        allowed = in_owned_scratch or known_lock or system_library_build or missing_library_archive
         item = {
             "operation": operation,
             "path": str(requested),

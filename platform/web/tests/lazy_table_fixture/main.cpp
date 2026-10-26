@@ -49,8 +49,10 @@ uintptr_t extension_engine_address();
 int extension_call(uintptr_t, int);
 }
 
+// EM_JS bodies are JavaScript; C++ formatting splits === and => into invalid tokens.
+// clang-format off
 EM_JS(int, fixture_raw_null, (uintptr_t index), {
-	return wasmTable.get(index) == = null;
+	return wasmTable.get(index) === null;
 });
 
 EM_JS(int, fixture_helper_call, (uintptr_t index, int value), {
@@ -58,7 +60,7 @@ EM_JS(int, fixture_helper_call, (uintptr_t index, int value), {
 });
 
 EM_JS(uintptr_t, fixture_add_callback, (), {
-	return addFunction((value) = > value + 3000, 'ii');
+	return addFunction((value) => value + 3000, 'ii');
 });
 
 EM_JS(void, fixture_remove_callback, (uintptr_t index), {
@@ -84,10 +86,10 @@ EM_JS(void, fixture_report, (int generation, uintptr_t engine, uintptr_t got, ui
 		'extension' : extension,
 		'mainBefore' : !!main_before,
 		'workerBefore' : !!worker_before,
-		'mainNull' : wasmTable.get(main_only) == = null,
-		'workerNull' : wasmTable.get(worker_only) == = null,
-		'neverNull' : wasmTable.get(never) == = null,
-		'slotZeroNull' : wasmTable.get(0) == = null,
+		'mainNull' : wasmTable.get(main_only) === null,
+		'workerNull' : wasmTable.get(worker_only) === null,
+		'neverNull' : wasmTable.get(never) === null,
+		'slotZeroNull' : wasmTable.get(0) === null,
 		'dynamicIndex' : dynamic_index,
 		'tableLength' : wasmTable.length,
 		'stats' : stats,
@@ -133,6 +135,7 @@ EM_JS(void, fixture_late_report, (uintptr_t future, uintptr_t index), {
 		'stats' : Module['breakaLazyTableStats'](),
 	}));
 });
+// clang-format on
 
 static uintptr_t shared_engine_pointer;
 static thread_local int fixture_tls_visits;

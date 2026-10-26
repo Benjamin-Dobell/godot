@@ -49,11 +49,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE uintptr_t fixture_extension_pointer() {
 	return extension_own_address();
 }
 
+// EM_JS bodies are JavaScript; C++ formatting splits === and => into invalid tokens.
+// clang-format off
 EM_JS(void, exercise_case, (int mode, int phase), {
 	const pointer = Module['_fixture_pointer']();
 	const extensionPointer = Module['_fixture_extension_pointer']();
-	const coldBefore = wasmTable.get(pointer) == = null;
-	const extensionColdBefore = wasmTable.get(extensionPointer) == = null;
+	const coldBefore = wasmTable.get(pointer) === null;
+	const extensionColdBefore = wasmTable.get(extensionPointer) === null;
 	let result = null;
 	let error = null;
 	let errorName = null;
@@ -65,7 +67,7 @@ EM_JS(void, exercise_case, (int mode, int phase), {
 		errorName = caught.constructor.name;
 		errorStack = caught.stack;
 	}
-	const coldAfter = wasmTable.get(pointer) == = null;
+	const coldAfter = wasmTable.get(pointer) === null;
 	console.log('MIXED_REPORT ' + JSON.stringify({
 		'mode' : mode,
 		'phase' : phase,
@@ -79,13 +81,14 @@ EM_JS(void, exercise_case, (int mode, int phase), {
 		'error' : error,
 		'errorName' : errorName,
 		'errorStack' : errorStack,
-		'stats' : typeof Module['breakaLazyTableStats'] == = 'function' ? Module['breakaLazyTableStats']() : null,
+		'stats' : typeof Module['breakaLazyTableStats'] === 'function' ? Module['breakaLazyTableStats']() : null,
 	}));
 });
 
 EM_JS(void, stop_workers, (), {
 	PThread.terminateAllThreads();
 });
+// clang-format on
 
 static void *worker(void *argument) {
 	exercise_case(static_cast<int>(reinterpret_cast<uintptr_t>(argument)), 1);

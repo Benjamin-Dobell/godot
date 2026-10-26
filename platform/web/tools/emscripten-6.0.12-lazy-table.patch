@@ -1,0 +1,59 @@
+--- a/tools/link.py
++++ b/tools/link.py
+@@ -57,6 +57,9 @@
+ )
+ 
+ logger = logging.getLogger('link')
++
++# Build integrations check this version together with exact driver/source hashes.
++BREAKA_LAZY_TABLE_TOOLCHAIN_ABI = 1
+ 
+ DEFAULT_SHELL_HTML = utils.path_from_root('html/shell.html')
+ 
+@@ -2374,6 +2377,30 @@
+         final_js = building.closure_compiler(final_js, extra_closure_args=settings.CLOSURE_ARGS)
+       save_intermediate('closure')
+ 
++  if settings.LAZY_FUNCTION_TABLE:
++    role = settings.LAZY_FUNCTION_TABLE
++    if role not in ('main', 'side', 'guarded-side'):
++      exit_with_error('LAZY_FUNCTION_TABLE must be main, side, or guarded-side')
++    if settings.MEMORY64 or settings.WASM2JS or settings.SPLIT_MODULE:
++      exit_with_error('LAZY_FUNCTION_TABLE requires wasm32 without WASM2JS or SPLIT_MODULE')
++    if role == 'main' and settings.MAIN_MODULE != 1:
++      exit_with_error('LAZY_FUNCTION_TABLE=main requires MAIN_MODULE=1')
++    if role != 'main' and not settings.SIDE_MODULE:
++      exit_with_error('LAZY_FUNCTION_TABLE side roles require SIDE_MODULE')
++
++    # Metadata names the final function/table identities. Keep this after
++    # metaDCE, import/export minification and Closure, before symbol-map emission.
++    # Only function-local cleanup may follow this transform.
++    with ToolchainProfiler.profile_block('lazy_function_table'):
++      building.run_wasm_opt(
++        wasm_target,
++        wasm_target,
++        args=['--pass-arg=breaka-lazy-table-role@' + role,
++              '--breaka-lazy-table', '--simplify-locals',
++              '--optimize-instructions', '--vacuum'],
++        debug=intermediate_debug_info)
++      building.save_intermediate(wasm_target, 'lazy-table.wasm')
++
+   symbols_file = None
+   if options.emit_symbol_map:
+     symbols_file = shared.replace_or_append_suffix(target, '.symbols')
+--- a/src/settings.js
++++ b/src/settings.js
+@@ -1463,6 +1463,13 @@
+ // [link]
+ var BINARYEN_EXTRA_PASSES = "";
+ 
++// Breaka's opt-in lazy function-table ABI. The registered Binaryen pass runs
++// after whole-module optimization and JS/Wasm minification, before final symbol
++// maps. Role is "main", "side", or "guarded-side"; empty keeps ordinary output.
++// This setting requires the matching Binaryen build and runtime JS library.
++// [link]
++var LAZY_FUNCTION_TABLE = "";
++
+ // Whether to compile the wasm asynchronously, which is more efficient and does
+ // not block the main thread. This is currently required for all but the
+ // smallest modules to run in chrome.

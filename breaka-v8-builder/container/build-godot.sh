@@ -79,8 +79,7 @@ run_scons() {
 }
 
 if [ "${GODOT_BUILD}" = "template" ]; then
-  # Match the delegated godot-build action: export templates omit editor code.
-  rm -rf editor
+  # SCons template targets omit editor code; preserve the pinned source tree.
   run_scons template_release
   run_scons template_debug
 
@@ -94,7 +93,6 @@ if [ "${GODOT_BUILD}" = "template" ]; then
 elif [ "${GODOT_BUILD}" = "native-debug" ] || [ "${GODOT_BUILD}" = "native-release" ]; then
   # Native root-cause diagnostic: one selected template target with matching
   # DWARF, without the normal artifact target's final strip.
-  rm -rf editor
   if [ "${GODOT_BUILD}" = "native-debug" ]; then
     symbol_target=template_debug
     output_name=linux_debug

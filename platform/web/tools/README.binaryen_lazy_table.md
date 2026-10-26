@@ -8,7 +8,7 @@ reference evidence, not used by these build hooks.
 
 ## Selected toolchain
 
-Select the reviewed Emscripten 4.0.19 fork by putting its real compiler directory
+Select the reviewed Emscripten 6.0.12 fork by putting its real compiler directory
 first on `PATH`. Set these SCons arguments explicitly:
 
 - `binaryen_root`: an absolute or user-relative SDK directory containing
@@ -17,6 +17,19 @@ first on `PATH`. Set these SCons arguments explicitly:
   manifest `breaka-toolchain.json` inside that root.
 - For extensions, `lazy_table_build_helpers`: the corresponding Godot source
   file `platform/web/emscripten_helpers.py`.
+
+The SDK driver patch is `emscripten-6.0.12-lazy-table.patch` in this directory.
+Apply it to the official 6.0.12 SDK before configuring the build; the helper
+checks the resulting exact source hashes. The SDK version file is a JSON string.
+Closure is resolved from that selected SDK instead of a separate Homebrew SDK.
+
+The runtime loader follows 6.0.12's module-local weak-import proxy and relocated
+`WebAssembly.Global` exports. Its two additions prepare lazy metadata before
+instantiation and register canonical addresses before the table/GOT scan.
+The table-map, callback allocation, dynCall and TLS callback contracts were
+compared with 4.0.19; the TLS and dynCall wrappers still call upstream functions.
+Updating these pins does not qualify an export: the acceptance gates below
+still apply.
 
 The package manifest uses this versioned shape; each key is a canonical relative
 POSIX file path and each value is its lowercase SHA-256:
@@ -33,7 +46,7 @@ launcher executable stays byte-identical. Every listed file and the manifest are
 link dependencies. Duplicate JSON keys, unsupported schemas, invalid paths,
 symlink escapes, missing files and hash mismatches fail configuration.
 
-The shared helper verifies Binaryen version 124, the registered
+The shared helper verifies Binaryen version 133, the registered
 `--breaka-lazy-table` pass, all manifest file hashes, the Emscripten version, four
 runtime-library source hashes and signatures, and both final driver source
 hashes. The driver must contain `BREAKA_LAZY_TABLE_TOOLCHAIN_ABI = 1` and the

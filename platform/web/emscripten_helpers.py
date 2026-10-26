@@ -10,23 +10,23 @@ from SCons.Util import WhereIs
 # These are the complete upstream files used by library_godot_lazy_table.js.
 # Pinning just the semantic version misses local edits to the internal APIs.
 LAZY_TABLE_EMSCRIPTEN_FILES = {
-    "libdylink.js": "b027bf4d902510b4fe2a9533f8ce550a411cb631c499239e63a1a8f9e91b0ec8",
-    "libaddfunction.js": "0395a4ab5b9d4983846842189bc868aaf8bfe41efc873b98a5866620d5e85951",
-    "libcore.js": "35be46812356a76169be47ed33882903de4fdbc91799aad8e4f46905891a08fb",
-    "libpthread.js": "153c40ebaa043a4a1c4583605c79bbca0c770ac1f3625bb3fa6312e1b756bb66",
+    "libdylink.js": "13c0b7f50028f6dd96d6a73fa236a613401cf0f670cdf65b501a8c790e6fbfd2",
+    "libaddfunction.js": "56e587c41a15a2705994e9bfd867bcb48a2d9fda50d177ad206f70525975ebc1",
+    "libcore.js": "31275fdc42ba8a322ed91ada33d3c17cd449c2e9011dd9c9091ef5039d6fce86",
+    "libpthread.js": "de9c71c105acf52d2f2f31a9659ae8071454815d47b6110403fb345732eb475a",
 }
 
 
 # Source pins for the final, post-optimization driver hook. This is the SDK
 # capability ABI; the compiled pass separately versions its metadata schema.
 LAZY_TABLE_TOOLCHAIN_ABI = 1
-LAZY_TABLE_BINARYEN_VERSION = 124
+LAZY_TABLE_BINARYEN_VERSION = 133
 LAZY_TABLE_CAPABILITY_QUERY_TIMEOUT_SECONDS = 15
 BINARYEN_MANIFEST_VERSION = 1
 BINARYEN_HASH_READ_BYTES = 1024 * 1024
 LAZY_TABLE_DRIVER_FILES = {
-    "tools/link.py": "9e134bf25ab2ca0b60c79409c488914b05364482ade7c72b8621ce5b0a7cfc94",
-    "src/settings.js": "e2bb1d510d33c356a8bf8795823e7830aeb511116b6324ee9bd37d449217e8b7",
+    "tools/link.py": "c66a886b1fba2ed583e1a355208a6e36af9989534d8ae1ae0f0536fc5834ae14",
+    "src/settings.js": "ea8e972073c5dccb8807a79560cbee30810f50a09b97f6e722a74cf9adc871eb",
 }
 
 
@@ -62,7 +62,7 @@ def validate_lazy_table_toolchain(emcc_path):
             raise RuntimeError(f"lazy_function_table cannot read pinned Emscripten input {path}: {error}") from error
         if hashlib.sha256(contents).hexdigest() != expected_hash:
             raise RuntimeError(
-                f"lazy_function_table requires the audited Emscripten 4.0.19 {name}; "
+                f"lazy_function_table requires the audited Emscripten 6.0.12 {name}; "
                 f"{path} differs. Re-audit the library overrides before upgrading."
             )
         text = contents.decode("utf-8")
@@ -74,11 +74,11 @@ def validate_lazy_table_toolchain(emcc_path):
     sdk_root = library_dir.parent.parent
     version_file = sdk_root / "emscripten-version.txt"
     try:
-        version = version_file.read_text(encoding="utf-8").strip()
-    except OSError as error:
+        version = json.loads(version_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
         raise RuntimeError(f"Cannot read pinned Emscripten version {version_file}: {error}") from error
-    if version not in ("4.0.19", "4.0.19-git"):
-        raise RuntimeError("The function-table driver requires Emscripten 4.0.19")
+    if version != "6.0.12":
+        raise RuntimeError("The function-table driver requires Emscripten 6.0.12")
     checked_paths.append(str(version_file))
     driver_text = {}
     for relative, expected_hash in LAZY_TABLE_DRIVER_FILES.items():
@@ -239,13 +239,17 @@ def fix_sourcemap_offset(prefix_js_path, map_file_path):
 
 
 def run_closure_compiler(target, source, env, for_signature):
-    closure_bin = os.path.join(
-        "/opt/homebrew/Cellar/emscripten/4.0.19/libexec",
-        "node_modules",
-        ".bin",
-        "google-closure-compiler",
-    )
-    cmd = [WhereIs("node"), closure_bin]
+    emcc = WhereIs("emcc", path=env["ENV"].get("PATH"))
+    node = WhereIs("node", path=env["ENV"].get("PATH"))
+    if emcc is None or node is None:
+        raise RuntimeError("Closure requires emcc and node from the selected build PATH")
+    sdk_root = Path(emcc).resolve().parent
+    if not (sdk_root / "src" / "lib").is_dir():
+        sdk_root = sdk_root.parent / "libexec"
+    closure_bin = sdk_root / "node_modules" / ".bin" / "google-closure-compiler"
+    if not closure_bin.is_file():
+        raise RuntimeError(f"Selected Emscripten SDK is missing Closure: {closure_bin}")
+    cmd = [node, str(closure_bin)]
     cmd.extend(["--compilation_level", "ADVANCED_OPTIMIZATIONS"])
     for allow in ["header", "callback"]:
         cmd.extend(["--extra_annotation_name", allow])

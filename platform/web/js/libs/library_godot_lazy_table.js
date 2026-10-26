@@ -1,8 +1,9 @@
 /**
  * @license
  * Sparse function-table support for the optional lazy_function_table Web build.
- * The loader below is Emscripten 4.0.19 libdylink.js (MIT), with one explicitly
- * marked postInstantiation hook. The build checks the pinned upstream sources.
+ * The loader below is Emscripten 6.0.12 libdylink.js (MIT), with explicit
+ * metadata-preparation and postInstantiation hooks. The build checks the pinned
+ * upstream sources.
  * Copyright 2020 The Emscripten Authors
  * Copyright (c) 2026 Godot Engine contributors
  * SPDX-License-Identifier: MIT
@@ -510,7 +511,6 @@ addToLibrary({
     '$loadDynamicLibrary', '$getMemory', '$updateGOT',
     '$relocateExports', '$resolveGlobalSymbol', '$GOTHandler',
     '$getDylinkMetadata', '$alignMemory',
-    '$currentModuleWeakSymbols',
     '$updateTableMap',
     '$wasmTable',
     '$addOnPostCtor', '$BreakaLazyTable',
@@ -532,7 +532,7 @@ addToLibrary({
       // table and memory regions.  Later threads reuse the same table region
       // and can ignore the memory region (since memory is shared between
       // threads already).
-      // If `handle` is specified than it is assumed that the calling thread has
+      // If `handle` is specified then it is assumed that the calling thread has
       // exclusive access to it for the duration of this function.  See the
       // locking in `dynlink.c`.
       var firstLoad = !handle || !{{{ makeGetValue('handle', C_STRUCTS.dso.mem_allocated, 'i8') }}};
@@ -567,7 +567,7 @@ addToLibrary({
         assert({{{ from64Expr('wasmTable.length') }}} == tableBase, `unexpected table size while loading ${libName}: ${wasmTable.length}`);
 #endif
 #if DYLINK_DEBUG
-        dbg("loadModule: growing table by: " + metadata.tableSize);
+        dbg(`loadModule: growing table by: ${metadata.tableSize}`);
 #endif
         wasmTable.grow({{{ toIndexType('metadata.tableSize') }}});
       }
@@ -578,7 +578,7 @@ addToLibrary({
 
       // This is the export map that we ultimately return.  We declare it here
       // so it can be used within resolveSymbol.  We resolve symbols against
-      // this local symbol map in the case there they are not present on the
+      // this local symbol map in the case where they are not present on the
       // global Module object.  We need this fallback because Modules sometime
       // need to import their own symbols
       var moduleExports;
@@ -649,16 +649,16 @@ addToLibrary({
         }
       };
       var proxy = new Proxy({}, proxyHandler);
-      currentModuleWeakSymbols = metadata.weakImports;
+      var GOTProxy = new Proxy(metadata.weakImports, GOTHandler);
       var info = {
-        'GOT.mem': new Proxy({}, GOTHandler),
-        'GOT.func': new Proxy({}, GOTHandler),
+        'GOT.mem': GOTProxy,
+        'GOT.func': GOTProxy,
         'env': proxy,
         '{{{ WASI_MODULE_NAME }}}': proxy,
       };
 
-      // Read address aliases before module start can expose any raw function to
-      // JavaScript. This handles both raw bytes and precompiled worker modules.
+      // Read aliases before module start can expose raw functions to JavaScript.
+      // Precompiled worker modules use the same metadata path.
       var lazyMetadata = BreakaLazyTable.prepareModule(binary, tableBase, metadata.tableSize);
 
       function postInstantiation(module, instance) {
@@ -676,8 +676,7 @@ addToLibrary({
           sharedModules[libName] = module;
         }
 #endif
-        // Register canonical sparse addresses before Emscripten scans the table
-        // or calls addFunction while populating GOT entries.
+        // Register sparse addresses before scanning or populating GOT entries.
         BreakaLazyTable.registerModule(instance.exports, tableBase, lazyMetadata);
         // add new entries to functionsInTableMap
         updateTableMap(tableBase, metadata.tableSize);
@@ -706,7 +705,7 @@ addToLibrary({
             if (!body.includes(argName)) break;
             args.push(argName);
           }
-          args = args.join(',');
+          args = args.join();
           var func = `(${args}) => { ${body} };`;
 #if DYLINK_DEBUG
           dbg('adding new EM_ASM constant at:', ptrToString(start));
@@ -714,12 +713,17 @@ addToLibrary({
           {{{ makeEval('ASM_CONSTS[start] = eval(func)') }}};
         }
 
-        // Add any EM_ASM function that exist in the side module
+        // Add any EM_ASM functions that exist in the side module
         if ('__start_em_asm' in moduleExports) {
-          var start = moduleExports['__start_em_asm'];
-          var stop = moduleExports['__stop_em_asm'];
+          var start = moduleExports['__start_em_asm'].value;
+          var stop = moduleExports['__stop_em_asm'].value;
+#if CAN_ADDRESS_2GB
+          start >>>= 0;
+          stop >>>= 0;
+#else
           {{{ from64('start') }}}
           {{{ from64('stop') }}}
+#endif
           while (start < stop) {
             var jsString = UTF8ToString(start);
             addEmAsm(start, jsString);
@@ -737,7 +741,7 @@ addToLibrary({
             cSig = cSig.split(',');
             for (var arg of cSig) {
               var jsArg = arg.split(' ').pop();
-              jsArgs.push(jsArg.replace('*', ''));
+              jsArgs.push(jsArg.replaceAll('*', ''));
             }
           }
           var func = `(${jsArgs}) => ${body};`;
@@ -749,7 +753,7 @@ addToLibrary({
 
         for (var name in moduleExports) {
           if (name.startsWith('__em_js__')) {
-            var start = moduleExports[name]
+            var start = moduleExports[name].value
             var jsString = UTF8ToString({{{ from64Expr('start') }}});
             // EM_JS strings are stored in the data section in the form
             // SIG<::>BODY.
@@ -829,13 +833,19 @@ addToLibrary({
     // now load needed libraries and the module itself.
     if (flags.loadAsync) {
       return metadata.neededDynlibs
-        .reduce((chain, dynNeeded) => chain.then(() =>
-          loadDynamicLibrary(dynNeeded, flags, localScope)
-        ), Promise.resolve())
+        .reduce((chain, needed) => chain.then(() => {
+#if FILESYSTEM
+          needed = findLibraryFS(needed, flags.rpath) ?? needed;
+#endif
+          return loadDynamicLibrary(needed, flags, localScope);
+        }), Promise.resolve())
         .then(loadModule);
     }
 
     for (var needed of metadata.neededDynlibs) {
+#if FILESYSTEM
+      needed = findLibraryFS(needed, flags.rpath) ?? needed;
+#endif
       loadDynamicLibrary(needed, flags, localScope)
     }
     return loadModule();

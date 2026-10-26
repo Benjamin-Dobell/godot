@@ -144,8 +144,8 @@ def configure(env: "SConsEnvironment"):
         if not env["dlink_enabled"] or env["arch"] != "wasm32":
             print_error("lazy_function_table requires dlink_enabled=yes and arch=wasm32.")
             sys.exit(255)
-        if cc_semver != (4, 0, 19):
-            print_error("lazy_function_table requires the audited Emscripten 4.0.19 toolchain.")
+        if cc_semver != (6, 0, 12):
+            print_error("lazy_function_table requires the audited Emscripten 6.0.12 toolchain.")
             sys.exit(255)
         if not env["binaryen_root"]:
             print_error("lazy_function_table requires binaryen_root and binaryen_manifest_sha256.")

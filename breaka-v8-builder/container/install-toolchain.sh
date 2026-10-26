@@ -42,4 +42,3 @@ apt-get install -y --no-install-recommends \
   unzip \
   zip
 python3 -m pip install --no-cache-dir scons==4.10.1
-rm -rf /var/lib/apt/lists/*

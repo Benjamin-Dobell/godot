@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compile and run real Emscripten main/side modules through the production ABI.
 
-Use an existing pinned Emscripten 4.0.19 SDK and evidence parent:
+Use an existing pinned Emscripten 6.0.12 SDK and evidence parent:
   python3 platform/web/tests/test_lazy_table_integration.py \
     --sdk-root /absolute/path/to/emscripten --output-parent /existing/evidence \
     --closure
@@ -422,7 +422,7 @@ def build_mixed_variant(args, output, variant, transformer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--sdk-root", type=Path, required=True, help="existing absolute Emscripten 4.0.19 SDK directory"
+        "--sdk-root", type=Path, required=True, help="existing absolute Emscripten 6.0.12 SDK directory"
     )
     parser.add_argument("--node", default=shutil.which("node") or "node")
     parser.add_argument("--variant", choices=("debug", "release", "both"), default="both")
@@ -433,7 +433,7 @@ def main():
     )
     args = parser.parse_args()
     if not args.sdk_root.is_absolute() or not args.sdk_root.is_dir():
-        parser.error("--sdk-root must name an existing absolute Emscripten 4.0.19 SDK directory")
+        parser.error("--sdk-root must name an existing absolute Emscripten 6.0.12 SDK directory")
     if not args.output_parent.is_absolute() or not args.output_parent.is_dir():
         parser.error("--output-parent must name an existing absolute directory")
     # Avoid tempfile.gettempdir()/default mkdtemp: CPython probes directories
@@ -465,8 +465,8 @@ def main():
     source_hashes = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}
     (output / "source-manifest.json").write_text(json.dumps(source_hashes, indent=2) + "\n")
     version = run([args.emcc, "--version"], output, "compiler-version", environment=args.compiler_environment)
-    if not re.search(r"\b4\.0\.19(?:\D|$)", version):
-        parser.error("this ABI qualification requires pinned Emscripten 4.0.19")
+    if not re.search(r"\b6\.0\.12(?:\D|$)", version):
+        parser.error("this ABI qualification requires pinned Emscripten 6.0.12")
     (output / "toolchain.txt").write_text(version)
     spec = importlib.util.spec_from_file_location("lazy_table", WEB / "tools" / "lazy_table.py")
     transformer = importlib.util.module_from_spec(spec)
