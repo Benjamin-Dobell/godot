@@ -1949,8 +1949,6 @@ mergeInto(LibraryManager.library, _GodotAudio);
  */
 const GodotAudioWorklet = {
 	$GodotAudioWorklet__deps: ['$GodotAudio', '$GodotConfig'],
-	// Called on the main thread with what `ring_create` made on the mix thread.
-	$GodotAudioWorklet__postset: 'Module["godotAudioWorkletStart"] = GodotAudioWorklet.start;',
 	$GodotAudioWorklet: {
 		promise: null,
 		worklet: null,
@@ -1975,13 +1973,24 @@ const GodotAudioWorklet = {
 				out_buffer: new Float32Array(shared, state_bytes + in_bytes, p_out_size),
 			};
 			GodotAudioWorklet.ring = ring;
-			// Emscripten's own message from a thread to the main thread's `Module`. Its
-			// keys are deliberately unquoted: Closure renames them in the runtime too.
-			postMessage({
-				cmd: 'callHandler',
-				handler: 'godotAudioWorkletStart',
-				args: [ring.in_buffer, ring.out_buffer, ring.state],
-			});
+			return ring;
+		},
+
+		// Runs on the main thread: starts the processor with the buffers that the mix thread
+		// hosted by `worker` posts once it has made them (see `godot_audio_worklet_ring_create`).
+		// Every other message from that thread is left to Emscripten and other libraries.
+		listen_for_ring: function (worker) {
+			const listener = function (event) {
+				const data = event.data;
+				// The key is quoted so that Closure keeps it in the message and here alike.
+				const buffers = data !== null && typeof data === 'object' ? data['godotAudioWorkletRing'] : undefined;
+				if (buffers === undefined) {
+					return;
+				}
+				worker.removeEventListener('message', listener);
+				GodotAudioWorklet.start(buffers[0], buffers[1], buffers[2]);
+			};
+			worker.addEventListener('message', listener);
 		},
 
 		// Copies `p_len` samples from `p_pos` on, wrapping at the end, to the same positions.
@@ -2160,12 +2169,8 @@ const GodotAudioWorklet = {
 		return 0;
 	},
 
-	// The functions below run on the mix thread.
-	godot_audio_worklet_ring_create__sig: 'vii',
-	godot_audio_worklet_ring_create: function (p_in_size, p_out_size) {
-		GodotAudioWorklet.ring_create(p_in_size, p_out_size);
-	},
-
+	// The functions below run on the mix thread. `godot_audio_worklet_ring_create`, which needs
+	// the pthread runtime, is in library_godot_audio_threads.js.
 	godot_audio_worklet_ring_read__sig: 'viii',
 	godot_audio_worklet_ring_read: function (p_in_buf, p_pos, p_len) {
 		const ring = GodotAudioWorklet.ring.in_buffer;

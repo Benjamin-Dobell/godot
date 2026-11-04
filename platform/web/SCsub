@@ -65,6 +65,9 @@ if env["javascript_eval"]:
     sys_env.AddJSLibraries(["js/libs/library_godot_javascript_singleton.js"])
 if env["target"] == "editor":
     sys_env.AddJSLibraries(["js/libs/library_godot_editor_debugger.js"])
+if env["threads"]:
+    # Uses Emscripten's pthread runtime, which only exists with threads.
+    sys_env.AddJSLibraries(["js/libs/library_godot_audio_threads.js"])
 
 if env["lazy_function_table"]:
     # Overrides Emscripten internals, so this must be the final JS library.
