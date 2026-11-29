@@ -151,7 +151,7 @@ static void _print_result_line(
 			p_checksum));
 }
 
-static void run_cowdata_perf() {
+static int run_cowdata_perf() {
 	const PerfConfig config = _parse_config();
 	const int worker_threads = MAX(1, WorkerThreadPool::get_singleton()->get_thread_count());
 	const int multi_threads = config.multi_threads > 0 ? config.multi_threads : worker_threads;
@@ -183,6 +183,7 @@ static void run_cowdata_perf() {
 		const uint64_t total_multi_ops = uint64_t(multi_threads) * uint64_t(config.multi_read_iters);
 		_print_result_line(run, "multi_thread_shared_read", multi_us, total_multi_ops, multi_checksum, multi_threads);
 	}
+	return 0;
 }
 
 REGISTER_TEST_COMMAND("cowdata-perf", &run_cowdata_perf);
@@ -291,7 +292,7 @@ static void _run_toggle_read_case(const ToggleRaceConfig &p_config, bool p_use_m
 			invalid_reads));
 }
 
-static void run_cowdata_toggle_race() {
+static int run_cowdata_toggle_race() {
 	const ToggleRaceConfig config = _parse_toggle_race_config();
 	print_line(vformat("COWDATA_TOGGLE_RACE config duration_ms=%d data_size=%d mode=%s", config.duration_ms, config.data_size, config.mode));
 
@@ -301,6 +302,7 @@ static void run_cowdata_toggle_race() {
 	if (config.mode == "mutex" || config.mode == "both") {
 		_run_toggle_read_case(config, true, "mutex_guarded");
 	}
+	return 0;
 }
 
 REGISTER_TEST_COMMAND("cowdata-toggle-race", &run_cowdata_toggle_race);
